@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import http.client
 import json
+import math
 import os
 import ssl
 import time
@@ -25,6 +26,10 @@ import urllib.request
 
 USER_AGENT = "bailey/0.1 (zero-dependency agent bridge)"
 RETRY_STATUSES = {429, 502, 503, 504}
+# A 502/504 can arrive after the origin applied a write, so writes are retried
+# only when the server said it did not take the request.
+WRITE_RETRY_STATUSES = {429, 503}
+_READ_METHODS = ("GET", "HEAD")
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024   # a large Confluence page is a few MiB
 MAX_ERROR_BODY_BYTES = 64 * 1024        # error bodies are only mined for a message
 DEFAULT_DEADLINE = 300.0                # seconds, for one request incl. retries
@@ -51,6 +56,7 @@ class BridgeError(Exception):
     """Base error. `exit_code` is the shell exit status agents can rely on."""
 
     exit_code = 1
+    status: int | None = None  # HTTP status, when the error came from a response
 
 
 class UsageError(BridgeError):
@@ -87,13 +93,17 @@ class ApiError(BridgeError):
 
 
 def _classify(status: int, message: str, body: str) -> BridgeError:
+    err: BridgeError
     if status in (401, 403):
-        return AuthError(f"HTTP {status}: {message} — check your token/env vars")
-    if status == 404:
-        return NotFoundError(f"HTTP 404: {message}")
-    if status == 409:
-        return ConflictError(f"HTTP 409: {message}")
-    return ApiError(status, message, body)
+        err = AuthError(f"HTTP {status}: {message} — check your token/env vars")
+    elif status == 404:
+        err = NotFoundError(f"HTTP 404: {message}")
+    elif status == 409:
+        err = ConflictError(f"HTTP 409: {message}")
+    else:
+        return ApiError(status, message, body)
+    err.status = status
+    return err
 
 
 def _origin(url: str) -> tuple[str, str, int | None]:
@@ -187,6 +197,7 @@ def request(
     basic: tuple[str, str] | None = None,
     params: dict | None = None,
     json_body: dict | None = None,
+    form_body: dict | None = None,
     timeout: float = 30,
     max_retries: int = 3,
     deadline: float = DEFAULT_DEADLINE,
@@ -204,9 +215,14 @@ def request(
 
     headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
     data = None
+    if json_body is not None and form_body is not None:
+        raise ValueError("pass json_body or form_body, not both")
     if json_body is not None:
         data = json.dumps(json_body).encode("utf-8")
         headers["Content-Type"] = "application/json"
+    elif form_body is not None:
+        data = urllib.parse.urlencode(form_body).encode("ascii")
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
 
     if bearer:
         headers["Authorization"] = "Bearer " + bearer
@@ -235,11 +251,16 @@ def request(
                                    "a login, SSO or proxy page may have "
                                    "answered instead of the API") from None
         except urllib.error.HTTPError as e:
-            body = _read_capped(e, MAX_ERROR_BODY_BYTES, end, truncate=True) \
-                .decode("utf-8", errors="replace")
+            try:
+                body = _read_capped(e, MAX_ERROR_BODY_BYTES, end, truncate=True) \
+                    .decode("utf-8", errors="replace")
+            finally:
+                e.close()
             message = _extract_message(body) or e.reason or "request failed"
             error = _classify(e.code, message, body)
-            if e.code in RETRY_STATUSES and attempt < max_retries:
+            retryable = (WRITE_RETRY_STATUSES if method not in _READ_METHODS
+                         else RETRY_STATUSES)
+            if e.code in retryable and attempt < max_retries:
                 delay = _retry_delay(e.headers.get("Retry-After"), attempt)
                 if time.monotonic() + delay > end:
                     raise error from None
@@ -250,7 +271,7 @@ def request(
         except (OSError, http.client.HTTPException) as e:
             # URLError, socket timeouts, resets and truncated bodies alike.
             reason = getattr(e, "reason", None) or e.__class__.__name__
-            if method not in ("GET", "HEAD"):
+            if method not in _READ_METHODS:
                 # The server may have applied the write before the connection
                 # broke; retrying blindly could duplicate a page or comment.
                 raise ApiError(0, f"network error during {method}: {reason}; "
@@ -267,12 +288,19 @@ def request(
 
 
 def _retry_delay(retry_after: str | None, attempt: int) -> float:
+    """Seconds to wait: Retry-After in seconds (capped at 60), else backoff.
+
+    An HTTP-date, NaN, infinity or a negative number falls back to backoff;
+    time.sleep would raise on NaN or a negative value.
+    """
     if retry_after:
         try:
-            return min(float(retry_after), 60.0)
+            value = float(retry_after)
         except ValueError:
-            pass
-    return float(2**attempt)
+            value = math.nan
+        if math.isfinite(value) and value >= 0:
+            return min(value, 60.0)
+    return float(min(2**attempt, 60))
 
 
 def _extract_message(body: str) -> str:

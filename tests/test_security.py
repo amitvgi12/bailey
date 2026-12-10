@@ -37,7 +37,7 @@ class _Server:
 
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = "http://127.0.0.1:%d" % self.httpd.server_address[1]
-        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
 
     def __enter__(self):
         self.thread.start()
@@ -149,7 +149,7 @@ class TestNonJsonSuccessIsAnError(unittest.TestCase):
                 pass
 
         httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         try:
             with self.assertRaises(ApiError) as ctx:
                 _http.request("GET", "http://127.0.0.1:%d/x"
@@ -218,7 +218,7 @@ class TestResponseLimits(unittest.TestCase):
                 pass
 
         httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Drip)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         start = time.monotonic()
         try:
             with self.assertRaises(ApiError) as ctx:
@@ -256,6 +256,73 @@ class TestResponseLimits(unittest.TestCase):
             with self.assertRaises(ApiError):
                 _http.request("GET", "http://x", max_retries=2)
         self.assertEqual(op.call_count, 3)
+
+
+# --------------------------- remaining findings: retries and Retry-After
+class TestRetryPolicy(unittest.TestCase):
+    def _http_error(self, code, retry_after=None):
+        """A side effect that raises a fresh HTTPError per attempt, as urllib does."""
+        hdrs = {"Retry-After": retry_after} if retry_after else {}
+
+        def raise_it(*args, **kwargs):
+            raise _http.urllib.error.HTTPError("http://x", code, "err", hdrs,
+                                               io.BytesIO(b""))
+        return raise_it
+
+    def test_gateway_errors_on_a_write_are_not_retried(self):
+        # A 502/504 can arrive after the server applied the write.
+        for code in (502, 504):
+            with patch.object(_http, "_open", side_effect=self._http_error(code)) as op, \
+                    patch.object(_http.time, "sleep"):
+                with self.assertRaises(ApiError, msg=code):
+                    _http.request("POST", "http://x", json_body={}, max_retries=3)
+            self.assertEqual(op.call_count, 1, code)
+
+    def test_explicit_backpressure_on_a_write_is_retried(self):
+        # 429 and 503 mean the server did not take the request.
+        for code in (429, 503):
+            with patch.object(_http, "_open", side_effect=self._http_error(code)) as op, \
+                    patch.object(_http.time, "sleep"):
+                with self.assertRaises(ApiError, msg=code):
+                    _http.request("PUT", "http://x", json_body={}, max_retries=2)
+            self.assertEqual(op.call_count, 3, code)
+
+    def test_gateway_errors_on_a_read_are_retried(self):
+        with patch.object(_http, "_open", side_effect=self._http_error(504)) as op, \
+                patch.object(_http.time, "sleep"):
+            with self.assertRaises(ApiError):
+                _http.request("GET", "http://x", max_retries=2)
+        self.assertEqual(op.call_count, 3)
+
+    def test_hostile_retry_after_values_fall_back_to_backoff(self):
+        for value in ("nan", "-5", "inf", "-inf", "1e400", "Wed, 21 Oct 2026 07:28:00 GMT"):
+            delay = _http._retry_delay(value, 1)
+            self.assertTrue(0 <= delay <= 60, (value, delay))
+        self.assertEqual(_http._retry_delay("7", 0), 7.0)
+        self.assertEqual(_http._retry_delay("600", 0), 60.0)
+
+
+# ------------------------------------------- release pipeline hardening
+class TestWorkflowPinning(unittest.TestCase):
+    def _workflows(self):
+        import pathlib
+        root = pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows"
+        return {p.name: p.read_text() for p in sorted(root.glob("*.yml"))}
+
+    def test_every_action_is_pinned_to_a_commit_sha(self):
+        import re
+        for name, text in self._workflows().items():
+            for ref in re.findall(r"uses:\s*(\S+)", text):
+                self.assertRegex(ref, r"@[0-9a-f]{40}$", f"{name}: {ref}")
+
+    def test_workflows_default_to_read_only_token(self):
+        for name, text in self._workflows().items():
+            self.assertRegex(text, r"(?m)^permissions:\s*\n\s+contents: read", name)
+
+    def test_build_tools_are_installed_from_hashes(self):
+        text = self._workflows()["publish.yml"]
+        self.assertIn("--require-hashes", text)
+        self.assertNotRegex(text, r"pip install --upgrade build")
 
 
 # ------------------------------- finding 4: ids and keys in URL paths
