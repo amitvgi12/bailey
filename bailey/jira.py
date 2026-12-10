@@ -12,9 +12,22 @@ Env vars:
 from __future__ import annotations
 
 import os
+import re
 
 from . import _http
-from ._http import AuthError
+from ._http import AuthError, UsageError
+
+# Keys and ids go into URL paths: PROJ-123 (any case, as Jira accepts) or a
+# numeric issue id, and nothing that could reach another endpoint.
+_ISSUE = re.compile(r"[A-Za-z][A-Za-z0-9_]*-[0-9]+|[0-9]+", re.ASCII)
+
+
+def _issue(value) -> str:
+    value = str(value)
+    if not _ISSUE.fullmatch(value):
+        raise UsageError(f"invalid issue key {value!r}: expected e.g. OPS-42 "
+                         "or a numeric issue id")
+    return value
 
 
 class Jira:
@@ -42,6 +55,7 @@ class Jira:
         return _http.request(method, self.api + path, **self._auth, **kw)
 
     def get_issue(self, key: str, fields: str = "summary,status,assignee,description"):
+        key = _issue(key)
         return self._req("GET", f"/issue/{key}", params={"fields": fields})
 
     def search(self, jql: str, limit: int = 25):
@@ -50,8 +64,10 @@ class Jira:
                                     "fields": ["summary", "status", "assignee"]})
 
     def add_comment(self, key: str, body: str, dry_run: bool = False):
+        key = _issue(key)
         if dry_run:
             return {"dry_run": True, "would_send": {"body": body},
                     "issue": key}
-        return self._req("POST", f"/issue/{key}/comment",
-                         json_body={"body": body})
+        return _http.require_id(
+            self._req("POST", f"/issue/{key}/comment", json_body={"body": body}),
+            "comment")

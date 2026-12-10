@@ -14,10 +14,21 @@ Env vars:
 from __future__ import annotations
 
 import os
+import re
 from html.parser import HTMLParser
 
 from . import _http
-from ._http import AuthError, ConflictError
+from ._http import AuthError, ConflictError, UsageError
+
+# Ids go into URL paths: anything but ASCII digits could reach another endpoint.
+_PAGE_ID = re.compile(r"[0-9]+", re.ASCII)
+
+
+def _page_id(value, what: str = "page id") -> str:
+    value = str(value)
+    if not _PAGE_ID.fullmatch(value):
+        raise UsageError(f"invalid {what} {value!r}: expected digits only")
+    return value
 
 _BLOCK_TAGS = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6",
                "table", "ul", "ol", "blockquote", "pre"}
@@ -74,6 +85,7 @@ class Confluence:
 
     # ---------------------------------------------------------------- read
     def get_page(self, page_id: str, expand: str = "body.storage,version,space"):
+        page_id = _page_id(page_id)
         return self._req("GET", f"/content/{page_id}", params={"expand": expand})
 
     def page_text(self, page_id: str) -> dict:
@@ -106,8 +118,9 @@ class Confluence:
                                  "representation": "storage"}},
         }
         if parent_id:
-            payload["ancestors"] = [{"id": parent_id}]
-        return self._req("POST", "/content", json_body=payload)
+            payload["ancestors"] = [{"id": _page_id(parent_id, "parent id")}]
+        return _http.require_id(self._req("POST", "/content", json_body=payload),
+                                "create-page")
 
     def update_page(self, page_id: str, *, storage_body: str | None = None,
                     title: str | None = None, expect_version: int | None = None,
@@ -119,6 +132,7 @@ class Confluence:
         live version differs, raises ConflictError instead of overwriting —
         the safety rail that makes this usable by autonomous agents.
         """
+        page_id = _page_id(page_id)
         current = self.get_page(page_id)
         live_version = current.get("version", {}).get("number", 0)
         if expect_version is not None and expect_version != live_version:
@@ -144,4 +158,6 @@ class Confluence:
         if dry_run:
             return {"dry_run": True, "would_send": payload,
                     "live_version": live_version}
-        return self._req("PUT", f"/content/{page_id}", json_body=payload)
+        return _http.require_id(
+            self._req("PUT", f"/content/{page_id}", json_body=payload),
+            "update-page")

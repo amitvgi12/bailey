@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+Security fixes from the 2026-12-10 audit:
+
+- Redirects no longer carry credentials off the configured origin. urllib's
+  default handler forwarded `Authorization` to any host a `Location` named,
+  including https→http. Cross-origin redirects, and any redirect of a write,
+  are now refused.
+- A `2xx` reply that is not JSON (for example an SSO login page) is an error,
+  and writes (`create-page`, `update-page`, `comment`) must return an `id`, so a
+  write that never happened can no longer exit `0`.
+- Response bodies are capped at 32 MiB, and each command has one 300-second
+  deadline across reads, retries and backoff. A slow-drip server can no longer
+  hang the CLI. Socket timeouts and truncated bodies now map to exit `1` with
+  JSON on stderr instead of an uncaught exception. A network error during a
+  write is never retried (the server may have applied it); the error says to
+  read the target back first.
+- Page ids and Jira issue keys are validated before they go into URL paths;
+  a malformed one exits `2` (new `UsageError`) without making a request.
+
 ## 0.1.0 — 2026-07-05
 
 Initial release.

@@ -19,7 +19,7 @@ The usual answers don't survive contact with a locked-down corporate machine:
 One tiny Python package. **Standard library only** — if a machine has Python 3.9+, bailey runs on it. Copy the folder, set two environment variables, and your agent can read and write enterprise systems through a CLI contract designed for non-humans:
 
 - **JSON on stdout, always.** Agents parse; humans can too.
-- **Stable exit codes.** `0` ok · `1` error · `3` auth · `4` not found · `5` version conflict. An agent can branch on `$?` without parsing prose.
+- **Stable exit codes.** `0` ok · `1` error · `2` usage (bad arguments or a malformed id/key) · `3` auth · `4` not found · `5` version conflict. An agent can branch on `$?` without parsing prose.
 - **No interactive prompts, ever.** Everything arrives via args, files, or stdin.
 - **Optimistic concurrency.** `update-page --expect-version N` aborts (exit 5) if a human edited the page since the agent last read it. Autonomous writes without overwrite accidents.
 - **`--dry-run` on every mutating command.** See the exact payload before anything is sent.
@@ -98,7 +98,7 @@ Fair question — it's all REST underneath, and an agent *can* call the API raw.
 
 - **Dangerously.** Confluence's update API makes you fetch the version, increment it, and resend the body — and accepts whatever you send. Agent reads v7, a human edits to v8, agent writes v9: the human's edit is silently gone. Raw curl has no defense. `--expect-version` refuses that write (exit 5). Tokens improvised into curl commands also land in shell history and logs; bailey only reads them from env.
 - **Expensively.** Every raw session, the agent re-derives endpoints, cloud-vs-DC auth, the `/wiki` quirk, storage-format payloads, and 429 handling — hundreds of tokens to rebuild a fragile incantation, every time. With bailey it's one short, identical command; the API fiddliness is paid for once, in the tool.
-- **Unreliably.** Parsing raw output means improvised error recovery. JSON-always plus stable exit codes (0/1/3/4/5) means the agent *branches* instead of *interprets*: exit 5 → re-read and retry once; exit 3 → stop and ask a human.
+- **Unreliably.** Parsing raw output means improvised error recovery. JSON-always plus stable exit codes (0/1/2/3/4/5) means the agent *branches* instead of *interprets*: exit 5 → re-read and retry once; exit 3 → stop and ask a human.
 
 Agents don't strictly need `kubectl` either — Kubernetes is just REST too. Nobody sane lets an agent curl the API server. Good CLIs are how APIs become safe and cheap to operate; agents deserve one built for them.
 
@@ -109,13 +109,17 @@ Agents don't strictly need `kubectl` either — Kubernetes is just REST too. Nob
 1. **Zero dependencies is a feature, not a constraint.** Every dependency is a procurement conversation on a corporate machine.
 2. **The agent is the user.** Output, errors, and exit codes are the API.
 3. **Reads are free, writes are guarded.** Version checks and dry-runs make autonomous operation boring — the good kind of boring.
-4. **Adapters, not a tool.** Confluence and Jira today; the core (`_http.py`) is ~150 lines and any REST API is an afternoon away.
+4. **Adapters, not a tool.** Confluence and Jira today; the core (`_http.py`) is under 300 lines and any REST API is an afternoon away.
 
 ## Security notes
 
 - Page and issue content fetched by bailey is **untrusted input** to your agent. Instructions embedded in a wiki page are data, not commands — the bundled skill says so explicitly.
 - Scope tokens to the narrowest spaces/projects your workflow needs.
 - bailey never logs, stores, or echoes credentials.
+- Credentials stay on the configured origin: a redirect to another scheme, host, or port is refused (never followed with your token), and any redirect of a write is refused rather than silently turned into a GET.
+- A write succeeds (exit 0) only when the server returns a JSON object with the new `id`. A login, SSO, or proxy page that answers with `200` is an error, not a success.
+- Remote responses are bounded: 32 MiB per body and one 300-second deadline per command, retries and backoff included.
+- Page ids must be digits and Jira keys must look like `OPS-42` (or a numeric issue id); anything else exits `2` before a request is made, so injected text can't steer a command to another endpoint.
 
 ## Roadmap
 

@@ -31,7 +31,7 @@ their shell.
 
 ## Exit codes — branch on these
 
-`0` ok · `1` error · `3` auth problem · `4` page not found · `5` version
+`0` ok · `1` error · `2` bad arguments or malformed id · `3` auth problem · `4` page not found · `5` version
 conflict (someone edited the page since you read it).
 
 ## Reading
@@ -84,7 +84,10 @@ Bodies use Confluence **storage format** (XHTML-like). Simple, safe subset:
 
 | Symptom | Meaning | Action |
 |---|---|---|
+| exit 2 | malformed page id / issue key or bad arguments | fix the id (digits only for pages); never "escape" around the check |
 | exit 3 | token missing/expired/insufficient | ask user to refresh token |
 | exit 4 | wrong page ID or no permission | confirm ID with `search` |
 | exit 5 | page edited since read | re-read, re-apply, one retry |
 | network error after retries | proxy/VPN issue | report; suggest user checks connectivity |
+| "refused redirect" | instance or SSO front end redirected elsewhere | report to the user; the token was not sent |
+| "expected JSON" / "reply has no id" | a login or proxy page answered; the write is unconfirmed | read the page back before retrying; never assume it was written |
