@@ -45,7 +45,19 @@ export BAILEY_CONFLUENCE_URL="https://your-site.atlassian.net/wiki"
 export BAILEY_CONFLUENCE_EMAIL="you@company.com"
 export BAILEY_CONFLUENCE_TOKEN="your-api-token"
 
-# Jira: same convention with BAILEY_JIRA_URL / _TOKEN / _EMAIL
+# Atlassian Cloud service account, OAuth 2.0 client credentials (recommended
+# for agents): no browser, no refresh token, nothing written to disk.
+export BAILEY_CONFLUENCE_CLOUD_ID="1a11d016-8984-4c3e-b9ab-142dd06acb1b"
+export BAILEY_CONFLUENCE_CLIENT_ID="your-client-id"
+export BAILEY_CONFLUENCE_CLIENT_SECRET="your-client-secret"
+
+# Atlassian Cloud service account, scoped API token (Bearer; add EMAIL with
+# the service account's address for Basic):
+export BAILEY_CONFLUENCE_CLOUD_ID="1a11d016-8984-4c3e-b9ab-142dd06acb1b"
+export BAILEY_CONFLUENCE_TOKEN="your-scoped-service-account-token"
+
+# Jira: same convention with BAILEY_JIRA_URL / _TOKEN / _EMAIL / _CLOUD_ID /
+# _CLIENT_ID / _CLIENT_SECRET
 
 # Self-hosted instance behind a corporate/internal CA? Point bailey at the
 # PEM bundle — verification stays ON (there is deliberately no "insecure" flag):
@@ -58,6 +70,24 @@ per Atlassian's DC docs); do **not** set `EMAIL`. Context-path installs
 you give. Corporate proxies are honored via standard `HTTPS_PROXY`/`HTTP_PROXY`
 env vars. Pre-7.9 Confluence *Server* has no PATs: set `EMAIL` to a username and
 `TOKEN` to the password to force Basic auth.
+
+**Service accounts (Cloud):** an org admin creates the service account and its
+credential in Atlassian Administration (Directory → Service accounts) and
+chooses its scopes there; give it only the scopes and site roles the commands you
+run need. Atlassian requires service-account credentials to call
+`https://api.atlassian.com/ex/{product}/{cloudId}` rather than your site URL, so
+setting `CLOUD_ID` switches bailey to that gateway (and `URL` is then unused).
+Find the cloud ID in your admin URL: `admin.atlassian.com/s/<cloud id>/...`.
+With `CLIENT_ID`/`CLIENT_SECRET`, bailey exchanges them at
+`https://auth.atlassian.com/oauth/token` for a 60-minute access token, keeps it in
+memory for the one command, and requests a new one on expiry or a `401`. Pages and
+comments written this way are attributed to the service account, not to you.
+A missing scope shows up as exit `3` (`HTTP 403`). If you use `BAILEY_CA_BUNDLE`,
+it must also cover `api.atlassian.com` and `auth.atlassian.com`, as a TLS-inspection
+CA does.
+
+Ambiguous or partial settings (for example `CLIENT_ID` together with `TOKEN`, or a
+`CLOUD_ID` that is not a UUID) fail with exit `3` before any request is made.
 
 Tokens live in environment variables only — never in arguments (visible in `ps`/shell history) and never in files bailey writes.
 

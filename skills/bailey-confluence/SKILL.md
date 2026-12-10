@@ -20,14 +20,17 @@ on PATH (or invoke as `python3 -m bailey`).
 
 ```bash
 python3 -m bailey --version
-echo "$BAILEY_CONFLUENCE_URL"   # must be set; TOKEN too (never print the token)
+echo "$BAILEY_CONFLUENCE_URL$BAILEY_CONFLUENCE_CLOUD_ID"   # one must be set (never print tokens or secrets)
 ```
 
-If env vars are missing, STOP and ask the user to set:
-`BAILEY_CONFLUENCE_URL`, `BAILEY_CONFLUENCE_TOKEN`
-(plus `BAILEY_CONFLUENCE_EMAIL` on Atlassian **Cloud** only).
-Never ask the user to paste a token into chat; ask them to export it in
-their shell.
+If env vars are missing, STOP and ask the user to set one of:
+- `BAILEY_CONFLUENCE_URL` + `BAILEY_CONFLUENCE_TOKEN`
+  (plus `BAILEY_CONFLUENCE_EMAIL` on Atlassian **Cloud** only), or
+- for a Cloud **service account**: `BAILEY_CONFLUENCE_CLOUD_ID` with either
+  `BAILEY_CONFLUENCE_CLIENT_ID` + `BAILEY_CONFLUENCE_CLIENT_SECRET` (OAuth) or a
+  scoped `BAILEY_CONFLUENCE_TOKEN`.
+Never ask the user to paste a token or client secret into chat; ask them to
+export it in their shell. Never print or echo `*_TOKEN` or `*_CLIENT_SECRET`.
 
 ## Exit codes — branch on these
 
@@ -85,7 +88,7 @@ Bodies use Confluence **storage format** (XHTML-like). Simple, safe subset:
 | Symptom | Meaning | Action |
 |---|---|---|
 | exit 2 | malformed page id / issue key or bad arguments | fix the id (digits only for pages); never "escape" around the check |
-| exit 3 | token missing/expired/insufficient | ask user to refresh token |
+| exit 3 | token missing/expired/insufficient, or a service account lacks a scope (HTTP 403) | ask user to refresh the token or have an admin add the scope; never retry with other credentials |
 | exit 4 | wrong page ID or no permission | confirm ID with `search` |
 | exit 5 | page edited since read | re-read, re-apply, one retry |
 | network error after retries | proxy/VPN issue | report; suggest user checks connectivity |

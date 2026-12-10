@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+Atlassian Cloud service accounts, through the `api.atlassian.com` gateway:
+
+- OAuth 2.0 client credentials: set `BAILEY_<SVC>_CLOUD_ID`, `_CLIENT_ID` and
+  `_CLIENT_SECRET`. bailey requests a 60-minute access token from
+  `auth.atlassian.com`, keeps it in memory only, and requests a new one on
+  expiry or a `401` (one retry; a `403` scope error is not retried).
+- Scoped service-account API tokens: set `_CLOUD_ID` with `_TOKEN` (Bearer), plus
+  `_EMAIL` for Basic.
+- Partial or ambiguous settings, and a cloud ID that is not a UUID, fail with
+  exit `3` before any request.
+
 Security fixes from the 2026-12-10 audit:
 
 - Redirects no longer carry credentials off the configured origin. urllib's
@@ -19,6 +30,15 @@ Security fixes from the 2026-12-10 audit:
   read the target back first.
 - Page ids and Jira issue keys are validated before they go into URL paths;
   a malformed one exits `2` (new `UsageError`) without making a request.
+- Writes are retried only on `429` and `503`; a `502`/`504` can arrive after
+  the server applied the write, so retrying could duplicate a page or comment.
+- A `Retry-After` of NaN, infinity, a negative number or an HTTP-date falls
+  back to exponential backoff instead of crashing in `time.sleep`.
+- Release pipeline: every action pinned to a commit SHA (Dependabot keeps them
+  current), `contents: read` token by default, `persist-credentials: false`, and
+  build tools installed from a hash-locked file with `--no-isolation`.
+- Packaging: SPDX `license = "MIT"` (setuptools ≥ 77); the license-table form
+  stops building after 2027-02-18.
 
 ## 0.1.0 — 2026-07-05
 
