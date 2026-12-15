@@ -24,7 +24,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-USER_AGENT = "bailey/0.1 (zero-dependency agent bridge)"
+from . import __version__
+
+USER_AGENT = f"bailey/{__version__} (zero-dependency agent bridge)"
 RETRY_STATUSES = {429, 502, 503, 504}
 # A 502/504 can arrive after the origin applied a write, so writes are retried
 # only when the server said it did not take the request.

@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 2026-12-15
+
+**Upgrade from 0.1.0.** 0.1.0 can send your Atlassian token to another host, or
+over plain HTTP, when the server answers with a redirect (details below).
+
+Jira Cloud search:
+
+- `jira search` uses `/rest/api/2/search/jql` on Cloud, because Atlassian is
+  removing `/rest/api/2/search` (CHANGE-2046). Cloud replies now carry `isLast`
+  and `nextPageToken` instead of `total`, and Cloud rejects a JQL query with no
+  search restriction. Data Center is unchanged.
+- `scripts/live_check.py` checks bailey against a real site, read-only by default.
 
 Atlassian Cloud service accounts, through the `api.atlassian.com` gateway:
 
@@ -22,7 +33,7 @@ Security fixes from the 2026-12-10 audit:
 - A `2xx` reply that is not JSON (for example an SSO login page) is an error,
   and writes (`create-page`, `update-page`, `comment`) must return an `id`, so a
   write that never happened can no longer exit `0`.
-- Response bodies are capped at 32 MiB, and each command has one 300-second
+- Response bodies are capped at 32 MiB, and each request has one 300-second
   deadline across reads, retries and backoff. A slow-drip server can no longer
   hang the CLI. Socket timeouts and truncated bodies now map to exit `1` with
   JSON on stderr instead of an uncaught exception. A network error during a

@@ -13,11 +13,10 @@ import argparse
 import json
 import sys
 
+from . import __version__
 from ._http import BridgeError
 from .confluence import Confluence
 from .jira import Jira
-
-__version__ = "0.1.0"
 
 
 def _emit(data) -> None:

@@ -27,7 +27,7 @@ One tiny Python package. **Standard library only** — if a machine has Python 3
 ## Install
 
 ```bash
-pipx install bailey-bridge        # when published to PyPI
+pipx install bailey-bridge
 # or, the locked-down-machine way — it's stdlib-only, just copy it:
 git clone https://github.com/amitvgi12/bailey && cd bailey
 python3 -m bailey --version
@@ -82,7 +82,8 @@ With `CLIENT_ID`/`CLIENT_SECRET`, bailey exchanges them at
 `https://auth.atlassian.com/oauth/token` for a 60-minute access token, keeps it in
 memory for the one command, and requests a new one on expiry or a `401`. Pages and
 comments written this way are attributed to the service account, not to you.
-A missing scope shows up as exit `3` (`HTTP 403`). If you use `BAILEY_CA_BUNDLE`,
+A missing scope shows up as exit `3` (`HTTP 403`). For Jira, the classic scopes are
+`read:jira-work` to read and search, and `write:jira-work` to comment. If you use `BAILEY_CA_BUNDLE`,
 it must also cover `api.atlassian.com` and `auth.atlassian.com`, as a TLS-inspection
 CA does.
 
@@ -148,12 +149,13 @@ Agents don't strictly need `kubectl` either — Kubernetes is just REST too. Nob
 - bailey never logs, stores, or echoes credentials.
 - Credentials stay on the configured origin: a redirect to another scheme, host, or port is refused (never followed with your token), and any redirect of a write is refused rather than silently turned into a GET.
 - A write succeeds (exit 0) only when the server returns a JSON object with the new `id`. A login, SSO, or proxy page that answers with `200` is an error, not a success.
-- Remote responses are bounded: 32 MiB per body and one 300-second deadline per command, retries and backoff included.
+- Remote responses are bounded: 32 MiB per body and one 300-second deadline per request, retries and backoff included (a command such as `update-page` makes two requests).
 - Page ids must be digits and Jira keys must look like `OPS-42` (or a numeric issue id); anything else exits `2` before a request is made, so injected text can't steer a command to another endpoint.
 
 ## Roadmap
 
-- [ ] PyPI release (`bailey-bridge`)
+- [x] PyPI release (`bailey-bridge`)
+- [ ] Confluence Cloud REST v2 (see Status)
 - [ ] Attachment upload/download
 - [ ] Adapter: ServiceNow
 - [ ] Adapter: generic OpenAPI-described REST endpoints
@@ -161,7 +163,16 @@ Agents don't strictly need `kubectl` either — Kubernetes is just REST too. Nob
 
 ## Status & disclaimer
 
-v0.1.0 — young, tested against the public Atlassian REST API spec with a full unit suite; validate against your own instance before trusting it with production wikis. Personal project; not affiliated with or endorsed by Atlassian or any employer.
+v0.2.0 — young, with a full unit suite but not yet verified against a live Atlassian site; that includes service-account auth. Validate against your own instance before trusting it with production wikis:
+
+```bash
+python3 scripts/live_check.py                                            # reads only
+python3 scripts/live_check.py --write-space TEST --write-issue TEST-1    # throwaway targets
+```
+
+On Confluence **Cloud**, bailey uses the v1 REST API. Atlassian's current v1 spec no longer lists the endpoints behind `get-page`, `create-page`, `update-page` and `spaces`, so they may stop working; moving to v2 is on the roadmap. Data Center is not affected.
+
+Personal project; not affiliated with or endorsed by Atlassian or any employer.
 
 ## License
 

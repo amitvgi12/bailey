@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import re
+import urllib.parse
 
 from . import _auth, _http
 from ._http import UsageError
@@ -32,6 +33,11 @@ def _issue(value) -> str:
         raise UsageError(f"invalid issue key {value!r}: expected e.g. OPS-42 "
                          "or a numeric issue id")
     return value
+
+
+def _is_cloud(base_url: str) -> bool:
+    host = (urllib.parse.urlsplit(base_url).hostname or "").lower()
+    return host.endswith(".atlassian.net") or host == "api.atlassian.com"
 
 
 class Jira:
@@ -57,7 +63,10 @@ class Jira:
         return self._req("GET", f"/issue/{key}", params={"fields": fields})
 
     def search(self, jql: str, limit: int = 25):
-        return self._req("POST", "/search",
+        # Cloud is removing /search (Atlassian CHANGE-2046); its replacement
+        # returns isLast/nextPageToken instead of total. Data Center keeps /search.
+        path = "/search/jql" if _is_cloud(self.base) else "/search"
+        return self._req("POST", path,
                          json_body={"jql": jql, "maxResults": limit,
                                     "fields": ["summary", "status", "assignee"]})
 
