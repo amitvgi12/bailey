@@ -6,11 +6,17 @@ Design rules:
   so AI agents (and shell scripts) can branch on outcomes reliably.
 - Retries only on transient statuses, with exponential backoff and
   respect for Retry-After.
+- Credentials never leave the configured origin: redirects to another
+  scheme, host or port are refused, and so is any redirect of a write.
+- Remote bytes are bounded: a size cap on every body and one overall
+  deadline across reads, retries and backoff.
 """
 from __future__ import annotations
 
 import base64
+import http.client
 import json
+import math
 import os
 import ssl
 import time
@@ -20,6 +26,15 @@ import urllib.request
 
 USER_AGENT = "bailey/0.1 (zero-dependency agent bridge)"
 RETRY_STATUSES = {429, 502, 503, 504}
+# A 502/504 can arrive after the origin applied a write, so writes are retried
+# only when the server said it did not take the request.
+WRITE_RETRY_STATUSES = {429, 503}
+_READ_METHODS = ("GET", "HEAD")
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024   # a large Confluence page is a few MiB
+MAX_ERROR_BODY_BYTES = 64 * 1024        # error bodies are only mined for a message
+DEFAULT_DEADLINE = 300.0                # seconds, for one request incl. retries
+_CHUNK = 64 * 1024
+_DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -41,6 +56,13 @@ class BridgeError(Exception):
     """Base error. `exit_code` is the shell exit status agents can rely on."""
 
     exit_code = 1
+    status: int | None = None  # HTTP status, when the error came from a response
+
+
+class UsageError(BridgeError):
+    """Bad input caught before any request is made (e.g. a malformed id)."""
+
+    exit_code = 2
 
 
 class AuthError(BridgeError):
@@ -71,13 +93,100 @@ class ApiError(BridgeError):
 
 
 def _classify(status: int, message: str, body: str) -> BridgeError:
+    err: BridgeError
     if status in (401, 403):
-        return AuthError(f"HTTP {status}: {message} — check your token/env vars")
-    if status == 404:
-        return NotFoundError(f"HTTP 404: {message}")
-    if status == 409:
-        return ConflictError(f"HTTP 409: {message}")
-    return ApiError(status, message, body)
+        err = AuthError(f"HTTP {status}: {message} — check your token/env vars")
+    elif status == 404:
+        err = NotFoundError(f"HTTP 404: {message}")
+    elif status == 409:
+        err = ConflictError(f"HTTP 409: {message}")
+    else:
+        return ApiError(status, message, body)
+    err.status = status
+    return err
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parts = urllib.parse.urlsplit(url)
+    scheme = parts.scheme.lower()
+    port = parts.port or _DEFAULT_PORTS.get(scheme)  # .port raises on garbage
+    return scheme, (parts.hostname or "").lower(), port
+
+
+def _show(origin: tuple[str, str, int | None]) -> str:
+    scheme, host, port = origin
+    return f"{scheme}://{host}:{port}"
+
+
+class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only for reads, and only within the same origin.
+
+    urllib's default handler copies every header, Authorization included, to
+    whatever host a Location names, even from https to http. An SSO front end
+    or a renamed site can therefore receive the user's token. A redirected
+    POST also silently turns into a GET, so the write never happens.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        method = req.get_method()
+        if method not in ("GET", "HEAD"):
+            if fp is not None:
+                fp.close()
+            raise ApiError(code, f"refused to follow a redirect of {method}: "
+                                 "the write was not made")
+        try:
+            old, new = _origin(req.full_url), _origin(newurl)
+        except ValueError:
+            old, new = None, None
+        if old is None or old != new:
+            if fp is not None:
+                fp.close()
+            target = _show(new) if new else "an unparseable location"
+            raise ApiError(code, f"refused redirect to {target}: credentials "
+                                 "are only sent to the configured origin")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open(req: urllib.request.Request, timeout: float,
+          context: ssl.SSLContext | None):
+    handlers: list = [_SameOriginRedirectHandler()]
+    if context is not None:
+        handlers.append(urllib.request.HTTPSHandler(context=context))
+    return urllib.request.build_opener(*handlers).open(req, timeout=timeout)
+
+
+def _read_capped(resp, limit: int, deadline: float, *,
+                 truncate: bool = False) -> bytes:
+    """Read a body in chunks, enforcing a size cap and the overall deadline.
+
+    read1 returns as soon as any bytes arrive, so a server that drips one
+    byte at a time is still checked against the deadline between chunks.
+    """
+    read = getattr(resp, "read1", None) or resp.read
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        if time.monotonic() > deadline:
+            raise ApiError(0, "response exceeded the overall deadline")
+        chunk = read(_CHUNK)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > limit:
+            if truncate:
+                chunks.append(chunk[: len(chunk) - (total - limit)])
+                break
+            raise ApiError(0, f"response too large (over {limit} bytes)")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def require_id(result, action: str):
+    """A write is confirmed only by a JSON object carrying the new id."""
+    if isinstance(result, dict) and result.get("id") not in (None, ""):
+        return result
+    raise ApiError(0, f"{action}: the reply has no id, so the write is not "
+                      "confirmed; read the target back before retrying")
 
 
 def request(
@@ -88,12 +197,17 @@ def request(
     basic: tuple[str, str] | None = None,
     params: dict | None = None,
     json_body: dict | None = None,
-    timeout: int = 30,
+    form_body: dict | None = None,
+    timeout: float = 30,
     max_retries: int = 3,
+    deadline: float = DEFAULT_DEADLINE,
 ):
-    """Perform an HTTP request. Returns parsed JSON (dict/list) or raw text.
+    """Perform an HTTP request. Returns parsed JSON (dict/list), or {} for an
+    empty body.
 
-    Raises a typed BridgeError subclass on failure.
+    `timeout` bounds each socket operation; `deadline` bounds the whole call,
+    including retries and backoff. Raises a typed BridgeError on failure,
+    including a 2xx whose body is not JSON (an SSO or proxy page, not the API).
     """
     if params:
         sep = "&" if "?" in url else "?"
@@ -101,9 +215,14 @@ def request(
 
     headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
     data = None
+    if json_body is not None and form_body is not None:
+        raise ValueError("pass json_body or form_body, not both")
     if json_body is not None:
         data = json.dumps(json_body).encode("utf-8")
         headers["Content-Type"] = "application/json"
+    elif form_body is not None:
+        data = urllib.parse.urlencode(form_body).encode("ascii")
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
 
     if bearer:
         headers["Authorization"] = "Bearer " + bearer
@@ -112,43 +231,76 @@ def request(
         headers["Authorization"] = "Basic " + base64.b64encode(raw).decode("ascii")
 
     context = _ssl_context() if url.lower().startswith("https") else None
+    end = time.monotonic() + deadline
     last_error: BridgeError | None = None
     for attempt in range(max_retries + 1):
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            raise last_error or ApiError(0, "request exceeded the overall deadline")
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=timeout, context=context) as resp:
-                text = resp.read().decode("utf-8", errors="replace")
-                if not text:
+            with _open(req, max(0.1, min(timeout, remaining)), context) as resp:
+                raw = _read_capped(resp, MAX_RESPONSE_BYTES, end)
+                if not raw:
                     return {}
                 try:
-                    return json.loads(text)
+                    return json.loads(raw.decode("utf-8", errors="replace"))
                 except json.JSONDecodeError:
-                    return text
+                    ctype = str(resp.headers.get("Content-Type", "unknown"))[:80]
+                    raise ApiError(resp.status, f"expected JSON but got {ctype}: "
+                                   "a login, SSO or proxy page may have "
+                                   "answered instead of the API") from None
         except urllib.error.HTTPError as e:
-            body = e.read().decode("utf-8", errors="replace")
+            try:
+                body = _read_capped(e, MAX_ERROR_BODY_BYTES, end, truncate=True) \
+                    .decode("utf-8", errors="replace")
+            finally:
+                e.close()
             message = _extract_message(body) or e.reason or "request failed"
-            if e.code in RETRY_STATUSES and attempt < max_retries:
+            error = _classify(e.code, message, body)
+            retryable = (WRITE_RETRY_STATUSES if method not in _READ_METHODS
+                         else RETRY_STATUSES)
+            if e.code in retryable and attempt < max_retries:
                 delay = _retry_delay(e.headers.get("Retry-After"), attempt)
+                if time.monotonic() + delay > end:
+                    raise error from None
                 time.sleep(delay)
-                last_error = _classify(e.code, message, body)
+                last_error = error
                 continue
-            raise _classify(e.code, message, body) from None
-        except urllib.error.URLError as e:
-            if attempt < max_retries:
-                time.sleep(2**attempt)
-                last_error = ApiError(0, f"network error: {e.reason}")
+            raise error from None
+        except (OSError, http.client.HTTPException) as e:
+            # URLError, socket timeouts, resets and truncated bodies alike.
+            reason = getattr(e, "reason", None) or e.__class__.__name__
+            if method not in _READ_METHODS:
+                # The server may have applied the write before the connection
+                # broke; retrying blindly could duplicate a page or comment.
+                raise ApiError(0, f"network error during {method}: {reason}; "
+                                  "the write may or may not have happened, "
+                                  "read the target back before retrying") from None
+            error = ApiError(0, f"network error: {reason}")
+            delay = float(2**attempt)
+            if attempt < max_retries and time.monotonic() + delay <= end:
+                time.sleep(delay)
+                last_error = error
                 continue
-            raise ApiError(0, f"network error: {e.reason}") from None
+            raise error from None
     raise last_error or ApiError(0, "request failed after retries")
 
 
 def _retry_delay(retry_after: str | None, attempt: int) -> float:
+    """Seconds to wait: Retry-After in seconds (capped at 60), else backoff.
+
+    An HTTP-date, NaN, infinity or a negative number falls back to backoff;
+    time.sleep would raise on NaN or a negative value.
+    """
     if retry_after:
         try:
-            return min(float(retry_after), 60.0)
+            value = float(retry_after)
         except ValueError:
-            pass
-    return float(2**attempt)
+            value = math.nan
+        if math.isfinite(value) and value >= 0:
+            return min(value, 60.0)
+    return float(min(2**attempt, 60))
 
 
 def _extract_message(body: str) -> str:
