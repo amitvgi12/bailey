@@ -109,7 +109,7 @@ class Confluence:
 
     # --------------------------------------------------------------- write
     def create_page(self, space_key: str, title: str, storage_body: str,
-                    parent_id: str | None = None) -> dict:
+                    parent_id: str | None = None, dry_run: bool = False) -> dict:
         payload = {
             "type": "page",
             "title": title,
@@ -119,6 +119,8 @@ class Confluence:
         }
         if parent_id:
             payload["ancestors"] = [{"id": _page_id(parent_id, "parent id")}]
+        if dry_run:
+            return {"dry_run": True, "would_send": payload}
         return _http.require_id(self._req("POST", "/content", json_body=payload),
                                 "create-page")
 

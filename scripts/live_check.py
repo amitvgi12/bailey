@@ -69,8 +69,10 @@ def check_confluence(space: str | None) -> None:
         return
 
     title = "bailey live check " + time.strftime("%Y-%m-%d %H:%M:%S")
-    page = bailey("confluence create-page", "confluence", "create-page", "--space",
-                  space, "--title", title, "--file", "-", stdin="<p>one</p>")
+    create = ("confluence", "create-page", "--space", space, "--title", title,
+              "--file", "-")
+    bailey("confluence create-page --dry-run", *create, "--dry-run", stdin="<p>one</p>")
+    page = bailey("confluence create-page", *create, stdin="<p>one</p>")
     if not page:
         return
     pid = str(page["id"])

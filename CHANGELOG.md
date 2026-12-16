@@ -5,12 +5,14 @@
 **Upgrade from 0.1.0.** 0.1.0 can send your Atlassian token to another host, or
 over plain HTTP, when the server answers with a redirect (details below).
 
-Jira Cloud search:
+Commands:
 
 - `jira search` uses `/rest/api/2/search/jql` on Cloud, because Atlassian is
   removing `/rest/api/2/search` (CHANGE-2046). Cloud replies now carry `isLast`
   and `nextPageToken` instead of `total`, and Cloud rejects a JQL query with no
   search restriction. Data Center is unchanged.
+- `create-page` has `--dry-run`. The README promised it on every mutating
+  command, but `create-page` lacked it.
 - `scripts/live_check.py` checks bailey against a real site, read-only by default.
 
 Atlassian Cloud service accounts, through the `api.atlassian.com` gateway:

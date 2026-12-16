@@ -64,7 +64,8 @@ bailey confluence update-page --id 123456 --file /tmp/body.xml \
 New pages:
 
 ```bash
-bailey confluence create-page --space OPS --title "RCA 2026-07-04" --file /tmp/rca.xml
+bailey confluence create-page --space OPS --title "RCA 2026-07-04" --file /tmp/rca.xml --dry-run
+# review, then run again without --dry-run
 ```
 
 Bodies use Confluence **storage format** (XHTML-like). Simple, safe subset:
