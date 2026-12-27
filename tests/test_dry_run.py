@@ -45,11 +45,16 @@ def _commands():
             for command in choices(sub) or [None]}
 
 
+def _stdin(text):
+    """A stdin like the real one: bytes with a text wrapper."""
+    return io.TextIOWrapper(io.BytesIO(text.encode()))
+
+
 def _run(argv, stdin="<p>new</p>"):
     """Run the CLI; return (stdout JSON, HTTP methods used)."""
     out = io.StringIO()
     with patch.dict("os.environ", ENV, clear=True), \
-            patch("sys.stdin", io.StringIO(stdin)), \
+            patch("sys.stdin", _stdin(stdin)), \
             patch("bailey._http.request", return_value=LIVE) as req, \
             contextlib.redirect_stdout(out):
         cli.main(argv)
@@ -76,7 +81,7 @@ class TestDryRun(unittest.TestCase):
         preview, methods = _run([*argv, "--dry-run"])
         self.assertEqual(methods, [])
         with patch.dict("os.environ", ENV, clear=True), \
-                patch("sys.stdin", io.StringIO("<p>new</p>")), \
+                patch("sys.stdin", _stdin("<p>new</p>")), \
                 patch("bailey._http.request", return_value=LIVE) as req, \
                 contextlib.redirect_stdout(io.StringIO()):
             cli.main(argv)
@@ -104,7 +109,7 @@ class TestReadOnly(unittest.TestCase):
 
         out, err, code = io.StringIO(), io.StringIO(), 0
         with patch.dict("os.environ", {**env, "BAILEY_READ_ONLY": value}, clear=True), \
-                patch("sys.stdin", io.StringIO("<p>new</p>")), \
+                patch("sys.stdin", _stdin("<p>new</p>")), \
                 patch("bailey._http.request", server), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:

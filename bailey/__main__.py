@@ -14,7 +14,7 @@ import json
 import sys
 
 from . import __version__, doctor
-from ._http import BridgeError
+from ._http import BridgeError, UsageError
 from .confluence import Confluence
 from .jira import Jira
 
@@ -29,13 +29,27 @@ def _fail(err: BridgeError) -> None:
     sys.exit(err.exit_code)
 
 
-def _read_body(args) -> str:
-    if getattr(args, "file", None):
-        if args.file == "-":
-            return sys.stdin.read()
-        with open(args.file, "r", encoding="utf-8") as fh:
-            return fh.read()
-    raise SystemExit("--file is required (use '-' to read stdin)")
+def _read_body(path: str) -> str:
+    """Read a page body as UTF-8 text, from a file or from stdin ('-')."""
+    try:
+        if path != "-":
+            with open(path, "r", encoding="utf-8") as fh:
+                body = fh.read()
+        elif sys.stdin is None:
+            raise OSError("stdin is closed")
+        else:
+            # Left alone, stdin follows the locale, which can garble the text or
+            # let bad bytes through to the page.
+            sys.stdin.reconfigure(encoding="utf-8", errors="strict")
+            body = sys.stdin.read()
+    except UnicodeDecodeError as err:
+        raise UsageError(f"--file must be UTF-8 text: {err}") from None
+    except OSError as err:
+        raise UsageError(f"cannot read --file: {err}") from None
+    # Usually a command that failed before the pipe; sending it blanks the page.
+    if not body.strip():
+        raise UsageError("--file is empty; to blank a page on purpose, send <p></p>")
+    return body
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -121,11 +135,11 @@ def main(argv=None) -> None:
                 _emit(client.spaces())
             elif args.command == "create-page":
                 _emit(client.create_page(args.space, args.title,
-                                         _read_body(args),
+                                         _read_body(args.file),
                                          parent_id=args.parent_id,
                                          dry_run=args.dry_run))
             elif args.command == "update-page":
-                body = _read_body(args) if args.file else None
+                body = None if args.file is None else _read_body(args.file)
                 _emit(client.update_page(
                     args.id, storage_body=body, title=args.title,
                     expect_version=args.expect_version,

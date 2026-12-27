@@ -262,7 +262,7 @@ class TestUpdate(V2Case):
             with self.subTest(extra=extra):
                 out, err = io.StringIO(), io.StringIO()
                 with patch.dict("os.environ", env, clear=True), \
-                        patch("sys.stdin", io.StringIO("<p>n</p>")), \
+                        patch("sys.stdin", io.TextIOWrapper(io.BytesIO(b"<p>n</p>"))), \
                         contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                     cli.main(["confluence", "update-page", "--id", "1", "--file", "-",
                               "--minor", *extra])
