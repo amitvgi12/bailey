@@ -57,7 +57,9 @@ def is_cloud(base_url: str) -> bool:
 def _is_web_url(url: str) -> bool:
     try:
         parts = urllib.parse.urlsplit(url)
-        return parts.scheme in ("http", "https") and bool(parts.hostname)
+        # A request line carries ASCII only. A host name may be international.
+        return (parts.scheme in ("http", "https") and bool(parts.hostname)
+                and parts.path.isascii())
     except ValueError:      # for example an unclosed IPv6 bracket
         return False
 
@@ -172,7 +174,10 @@ def from_env(env, service: str, product: str):
     prefix = f"BAILEY_{service}_"
 
     def get(name: str) -> str:
-        return env.get(prefix + name, "").strip()
+        value = env.get(prefix + name, "").strip()
+        if not _http.is_text(value):
+            raise AuthError(f"{prefix}{name} is not valid UTF-8 text; set it again")
+        return value
 
     url, token, email = get("URL"), get("TOKEN"), get("EMAIL")
     cloud, client_id, client_secret = get("CLOUD_ID"), get("CLIENT_ID"), get("CLIENT_SECRET")
@@ -198,7 +203,8 @@ def from_env(env, service: str, product: str):
     elif url:
         if not _is_web_url(url):
             raise AuthError(f"{prefix}URL must be a full address such as "
-                            "https://your-site.atlassian.net")
+                            "https://your-site.atlassian.net, with any special "
+                            "character in the path %-encoded")
         if is_cloud(url) and url.lower().startswith("http:"):
             raise AuthError(f"{prefix}URL must start with https:// for Atlassian "
                             "Cloud: http:// would send the token unencrypted")

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- An argument that is not valid UTF-8 now exits `2`, and nothing is sent. A title,
+  message or comment used to be saved with a broken character and exit `0`, and
+  `confluence search` gave a traceback.
+- A `BAILEY_*` setting that is not valid UTF-8, or a URL with an unescaped special
+  character in its path, now exits `3` with a clear message instead of a traceback.
+
 ## 0.4.1 — 2026-12-27
 
 - A `--file` that is missing, unreadable, a directory or not UTF-8 now exits `2`

@@ -103,6 +103,18 @@ class _DeadlineExceeded(Exception):
     """The overall deadline passed while an attempt was still running."""
 
 
+def is_text(value: str) -> bool:
+    """False for bytes that were not UTF-8, which Python passes as surrogates.
+
+    JSON can carry a surrogate, so it would reach the page as a broken character.
+    """
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _classify(status: int, message: str, body: str) -> BridgeError:
     err: BridgeError
     if status in (401, 403):
