@@ -54,6 +54,14 @@ def is_cloud(base_url: str) -> bool:
     return host.endswith(".atlassian.net") or host == "api.atlassian.com"
 
 
+def _is_web_url(url: str) -> bool:
+    try:
+        parts = urllib.parse.urlsplit(url)
+        return parts.scheme in ("http", "https") and bool(parts.hostname)
+    except ValueError:      # for example an unclosed IPv6 bracket
+        return False
+
+
 def gateway_base(product: str, cloud_id: str) -> str:
     """The api.atlassian.com base URL that replaces the site URL."""
     return GATEWAY + _GATEWAY_PATHS[product].format(cloud=cloud_id.lower())
@@ -188,6 +196,9 @@ def from_env(env, service: str, product: str):
     if cloud:
         base = gateway_base(product, cloud)   # scoped service-account token
     elif url:
+        if not _is_web_url(url):
+            raise AuthError(f"{prefix}URL must be a full address such as "
+                            "https://your-site.atlassian.net")
         if is_cloud(url) and url.lower().startswith("http:"):
             raise AuthError(f"{prefix}URL must start with https:// for Atlassian "
                             "Cloud: http:// would send the token unencrypted")

@@ -1,9 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2026-12-27
 
 - `BAILEY_READ_ONLY=1` makes bailey refuse every write (`create-page`,
   `update-page`, `comment`) with exit `3`. Reads and `--dry-run` still work.
+- `bailey doctor` checks your settings, login and read access for each product. It
+  only reads, and never prints the value of a setting. It also reports settings
+  that do nothing, such as `BAILEY_READONLY`.
+- A `BAILEY_*_URL` that is not a full `https://` or `http://` address exits `3`
+  with a clear message, instead of a traceback.
 
 ## 0.3.0 — 2026-12-27
 

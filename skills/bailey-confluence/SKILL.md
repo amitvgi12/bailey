@@ -20,8 +20,11 @@ on PATH (or invoke as `python3 -m bailey`).
 
 ```bash
 python3 -m bailey --version
-echo "$BAILEY_CONFLUENCE_URL$BAILEY_CONFLUENCE_CLOUD_ID"   # one must be set (never print tokens or secrets)
+python3 -m bailey doctor      # settings, login and read access; never prints a value
 ```
+
+If it lists `problems`, or a failed check under `confluence`, show them to the user and
+stop. If `doctor` is an unknown command, bailey is older than 0.4.0 and needs an upgrade.
 
 If env vars are missing, STOP and ask the user to set one of:
 - `BAILEY_CONFLUENCE_URL` + `BAILEY_CONFLUENCE_TOKEN`
