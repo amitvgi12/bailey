@@ -60,7 +60,7 @@ class Jira:
         # Cloud is removing /search (Atlassian CHANGE-2046); its replacement
         # returns isLast/nextPageToken instead of total. Data Center keeps /search.
         path = "/search/jql" if _auth.is_cloud(self.base) else "/search"
-        return self._req("POST", path,
+        return self._req("POST", path, is_read=True,
                          json_body={"jql": jql, "maxResults": limit,
                                     "fields": ["summary", "status", "assignee"]})
 

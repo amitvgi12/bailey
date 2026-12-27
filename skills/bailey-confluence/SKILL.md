@@ -83,6 +83,8 @@ Bodies use Confluence **storage format** (XHTML-like). Simple, safe subset:
 - Never echo, log, or write `BAILEY_CONFLUENCE_TOKEN` anywhere.
 - Never delete or blank a page body unless the user explicitly asked for
   that exact page by ID in this conversation.
+- If a write is refused because `BAILEY_READ_ONLY` is set, that is the user's
+  choice: tell them and stop. Never unset it, override it, or write another way.
 - On exit code `3`, report the auth problem and stop — do not retry with
   guessed credentials.
 
@@ -92,6 +94,7 @@ Bodies use Confluence **storage format** (XHTML-like). Simple, safe subset:
 |---|---|---|
 | exit 2 | malformed page id / issue key or bad arguments | fix the id (digits only for pages); never "escape" around the check |
 | exit 3 | token missing/expired/insufficient, or a service account lacks a scope (HTTP 401 or 403) | ask user to refresh the token or have an admin add the scope; never retry with other credentials |
+| exit 3, "BAILEY_READ_ONLY is set" | the user allows reads only | tell the user; do not unset it or work around it |
 | exit 4 | wrong page ID or no permission | confirm ID with `search` |
 | exit 5 | page edited since read | re-read, re-apply, one retry |
 | network error after retries | proxy/VPN issue | report; suggest user checks connectivity |

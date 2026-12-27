@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `BAILEY_READ_ONLY=1` makes bailey refuse every write (`create-page`,
+  `update-page`, `comment`) with exit `3`. Reads and `--dry-run` still work.
+
 ## 0.3.0 — 2026-12-27
 
 On Confluence Cloud, `get-page`, `create-page`, `update-page` and `spaces` now use

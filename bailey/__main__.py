@@ -5,7 +5,7 @@ Agent-first contract:
 - Errors are JSON on stderr with stable exit codes:
       0 ok · 1 error · 2 usage · 3 auth · 4 not found · 5 version conflict
 - No interactive prompts, ever. Everything comes from args, files, or stdin.
-- Mutating commands support --dry-run.
+- Mutating commands support --dry-run, and BAILEY_READ_ONLY=1 refuses them all.
 """
 from __future__ import annotations
 

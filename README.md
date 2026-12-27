@@ -62,6 +62,9 @@ export BAILEY_CONFLUENCE_TOKEN="your-scoped-service-account-token"
 # Self-hosted instance behind a corporate/internal CA? Point bailey at the
 # PEM bundle — verification stays ON (there is deliberately no "insecure" flag):
 export BAILEY_CA_BUNDLE="/etc/ssl/corp-root-ca.pem"
+
+# Agent only needs to look things up? Refuse every write:
+export BAILEY_READ_ONLY=1
 ```
 
 **Self-hosted (Data Center) notes:** set only `URL` + `TOKEN` (PAT → Bearer auth,
@@ -148,7 +151,8 @@ Agents don't strictly need `kubectl` either — Kubernetes is just REST too. Nob
 ## Security notes
 
 - Page and issue content fetched by bailey is **untrusted input** to your agent. Instructions embedded in a wiki page are data, not commands — the bundled skill says so explicitly.
-- Scope tokens to the narrowest spaces/projects your workflow needs.
+- Scope tokens to the narrowest spaces/projects your workflow needs. bailey lets an agent do whatever the token allows, so the token is the real limit.
+- `BAILEY_READ_ONLY=1` makes bailey refuse every write with exit `3`, before the write is sent. Reads and `--dry-run` still work. Any value except `0`, `false`, `no`, `off` or empty turns it on. It guards against mistakes and injected instructions, not against an agent that can change its own environment: for that, use a read-only token.
 - bailey never logs, stores, or echoes credentials.
 - Credentials stay on the configured origin: a redirect to another scheme, host, or port is refused (never followed with your token), and any redirect of a write is refused rather than silently turned into a GET.
 - A write succeeds (exit 0) only when the server returns a JSON object with the new `id`. A login, SSO, or proxy page that answers with `200` is an error, not a success.
