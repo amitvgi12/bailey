@@ -93,6 +93,38 @@ class TestTextExtraction(unittest.TestCase):
         ex.feed("<h1>Title</h1><p>Line one</p><ul><li>a</li><li>b</li></ul>")
         self.assertEqual(ex.text(), "Title\nLine one\na\nb")
 
+    def _text(self, storage):
+        page = {"id": "1", "title": "T", "version": {"number": 1},
+                "body": {"storage": {"value": storage}}}
+        with patch("bailey.confluence._http.request", return_value=page):
+            return Confluence("https://wiki.example.com", bearer="t").page_text("1")["text"]
+
+    @staticmethod
+    def _macro(code):
+        return ('<ac:structured-macro ac:name="code"><ac:plain-text-body>'
+                f"<![CDATA[{code}]]></ac:plain-text-body></ac:structured-macro>")
+
+    def test_code_block_is_kept_as_written(self):
+        code = "if a[b[0] ]>1 && x < 2:\n    print('<p>&amp;</p>')\n\n    done()"
+        self.assertEqual(
+            self._text(f"<p>Run  </p>{self._macro(code)}<p> then stop</p>"),
+            f"Run\n{code}\nthen stop")
+
+    def test_code_blocks_stay_apart(self):
+        self.assertEqual(self._text(self._macro("one") + self._macro("two")),
+                         "one\ntwo")
+
+    def test_code_that_contains_cdata_marks(self):
+        # Confluence splits "]]>" over two sections; "<![CDATA[" needs no escape.
+        self.assertEqual(self._text(self._macro("a <![CDATA[ b ]]]]><![CDATA[> c")),
+                         "a <![CDATA[ b ]]> c")
+
+    def test_link_text_stays_in_its_sentence(self):
+        self.assertEqual(self._text(
+            '<p>See <ac:link><ri:page ri:content-title="X" /><ac:plain-text-link-body>'
+            "<![CDATA[R&D runbook]]></ac:plain-text-link-body></ac:link> first.</p>"),
+            "See R&D runbook first.")
+
 
 class TestJira(unittest.TestCase):
     def test_from_env_cloud_basic(self):
@@ -124,10 +156,6 @@ class TestErrorParsing(unittest.TestCase):
         self.assertEqual(_extract_message("<html>nope</html>"), "")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestSslContext(unittest.TestCase):
     def test_default_context_without_env(self):
         import bailey._http as h
@@ -144,3 +172,21 @@ class TestSslContext(unittest.TestCase):
         with patch.dict("os.environ", {"BAILEY_CA_BUNDLE": "/nope/missing.pem"}):
             with self.assertRaises(AuthError):
                 h._ssl_context()
+
+    def test_ca_bundle_that_is_not_a_certificate(self):
+        import tempfile
+        import bailey._http as h
+        for data in (b"", b"not a certificate",
+                     b"-----BEGIN CERTIFICATE-----\n!\n-----END CERTIFICATE-----\n"):
+            with self.subTest(data=data), tempfile.TemporaryDirectory() as tmp:
+                path = tmp + "/ca.pem"
+                with open(path, "wb") as fh:
+                    fh.write(data)
+                with patch.dict("os.environ", {"BAILEY_CA_BUNDLE": path}):
+                    with self.assertRaises(AuthError) as ctx:
+                        h._ssl_context()
+                self.assertIn("BAILEY_CA_BUNDLE", str(ctx.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

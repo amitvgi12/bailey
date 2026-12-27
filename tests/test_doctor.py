@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from bailey import __main__ as cli
-from bailey import _auth
+from bailey import _auth, _http
 from bailey._http import ApiError, AuthError
 
 CLOUD_ID = "1a11d016-8984-4c3e-b9ab-142dd06acb1b"
@@ -192,6 +192,35 @@ class TestMalformedUrl(unittest.TestCase):
             with self.subTest(url=url), self.assertRaisesRegex(AuthError, "_URL"):
                 _auth.from_env({"BAILEY_JIRA_URL": url, "BAILEY_JIRA_TOKEN": "t"},
                                "JIRA", "jira")
+
+
+class TestValuesStayPrivate(DoctorCase):
+    """An error can quote a setting; doctor shows the setting's name instead."""
+
+    def test_error_that_quotes_settings(self):
+        for text in ("certificate is not valid for 'acme.atlassian.net'",
+                     "refused redirect to https://ACME.atlassian.net:443",
+                     "unknown user me@acme.example with SECRETTOKEN"):
+            with self.subTest(text=text):
+                code, report = self.run_doctor(SITE, {"": ApiError(0, text)})
+                self.assertEqual(code, 1)
+                self.assertIn("BAILEY_CONFLUENCE_",
+                              report["confluence"]["checks"][0]["detail"])
+
+    def test_a_value_that_is_part_of_a_name(self):
+        env = {"BAILEY_JIRA_URL": "http://jira", "BAILEY_JIRA_TOKEN": "SECRETTOKEN"}
+        _, report = self.run_doctor(env, {"": ApiError(0, "no answer from jira")})
+        self.assertEqual(report["jira"]["checks"][0]["detail"],
+                         "HTTP 0: no answer from <BAILEY_JIRA_URL>")
+
+    def test_missing_ca_bundle(self):
+        env = {**DATA_CENTER, "BAILEY_CA_BUNDLE": "/SECRET/ca.pem"}
+        with patch.dict("os.environ", env, clear=True):
+            with self.assertRaises(AuthError) as ctx:
+                _http._ssl_context()
+        code, report = self.run_doctor(env, {"": ctx.exception})
+        self.assertEqual(code, 3)
+        self.assertIn("BAILEY_CA_BUNDLE", report["jira"]["checks"][0]["detail"])
 
 
 if __name__ == "__main__":

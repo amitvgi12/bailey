@@ -9,7 +9,7 @@ Design rules:
 - Credentials never leave the configured origin: redirects to another
   scheme, host or port are refused, and so is any redirect of a write.
 - Remote bytes are bounded: a size cap on every body and one overall
-  deadline across reads, retries and backoff.
+  deadline from the DNS lookup to the last byte, retries and backoff included.
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ import json
 import math
 import os
 import ssl
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -50,7 +51,11 @@ def _ssl_context() -> ssl.SSLContext:
     if cafile:
         if not os.path.isfile(cafile):
             raise AuthError(f"BAILEY_CA_BUNDLE points to a missing file: {cafile}")
-        return ssl.create_default_context(cafile=cafile)
+        try:
+            return ssl.create_default_context(cafile=cafile)
+        except OSError as e:    # ssl.SSLError is one too
+            raise AuthError("BAILEY_CA_BUNDLE is not a readable PEM certificate "
+                            f"file: {e.strerror or e}") from None
     return ssl.create_default_context()
 
 
@@ -92,6 +97,10 @@ class ApiError(BridgeError):
         super().__init__(f"HTTP {status}: {message}")
         self.status = status
         self.body = body
+
+
+class _DeadlineExceeded(Exception):
+    """The overall deadline passed while an attempt was still running."""
 
 
 def _classify(status: int, message: str, body: str) -> BridgeError:
@@ -169,7 +178,7 @@ def _read_capped(resp, limit: int, deadline: float, *,
     total = 0
     while True:
         if time.monotonic() > deadline:
-            raise ApiError(0, "response exceeded the overall deadline")
+            raise _DeadlineExceeded
         chunk = read(_CHUNK)
         if not chunk:
             break
@@ -181,6 +190,49 @@ def _read_capped(resp, limit: int, deadline: float, *,
             raise ApiError(0, f"response too large (over {limit} bytes)")
         chunks.append(chunk)
     return b"".join(chunks)
+
+
+def _exchange(req: urllib.request.Request, timeout: float,
+              context: ssl.SSLContext | None, end: float):
+    """Send once and read the reply: (ok, status, reason, headers, body)."""
+    try:
+        with _open(req, timeout, context) as resp:
+            body = _read_capped(resp, MAX_RESPONSE_BYTES, end)
+            return True, resp.status, "", resp.headers, body
+    except urllib.error.HTTPError as e:
+        try:
+            body = _read_capped(e, MAX_ERROR_BODY_BYTES, end, truncate=True)
+        except (OSError, http.client.HTTPException):
+            body = b""      # the status is the answer; the body only explains it
+        finally:
+            e.close()
+        return False, e.code, e.reason, e.headers, body
+
+
+def _within(end: float, call):
+    """Return call(), or raise _DeadlineExceeded once `end` has passed.
+
+    A socket timeout restarts with every byte, so a server that drips headers
+    or chunk sizes never trips it, and http.client offers no hook in between.
+    The call therefore runs in a daemon thread, which is abandoned when late.
+    """
+    outcome: list = []
+
+    def run():
+        try:
+            outcome.append((call(), None))
+        except BaseException as e:  # handed to the caller, which raises it
+            outcome.append((None, e))
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(max(0.0, end - time.monotonic()))
+    if not outcome:
+        raise _DeadlineExceeded
+    result, error = outcome[0]
+    if error is not None:
+        raise error
+    return result
 
 
 def require_id(result, action: str):
@@ -241,35 +293,14 @@ def request(
             raise last_error or ApiError(0, "request exceeded the overall deadline")
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with _open(req, max(0.1, min(timeout, remaining)), context) as resp:
-                raw = _read_capped(resp, MAX_RESPONSE_BYTES, end)
-                if not raw:
-                    return {}
-                try:
-                    return json.loads(raw.decode("utf-8", errors="replace"))
-                except json.JSONDecodeError:
-                    ctype = str(resp.headers.get("Content-Type", "unknown"))[:80]
-                    raise ApiError(resp.status, f"expected JSON but got {ctype}: "
-                                   "a login, SSO or proxy page may have "
-                                   "answered instead of the API") from None
-        except urllib.error.HTTPError as e:
-            try:
-                body = _read_capped(e, MAX_ERROR_BODY_BYTES, end, truncate=True) \
-                    .decode("utf-8", errors="replace")
-            finally:
-                e.close()
-            message = _extract_message(body) or e.reason or "request failed"
-            error = _classify(e.code, message, body)
-            retryable = (WRITE_RETRY_STATUSES if method not in _READ_METHODS
-                         else RETRY_STATUSES)
-            if e.code in retryable and attempt < max_retries:
-                delay = _retry_delay(e.headers.get("Retry-After"), attempt)
-                if time.monotonic() + delay > end:
-                    raise error from None
-                time.sleep(delay)
-                last_error = error
-                continue
-            raise error from None
+            ok, status, reason, reply_headers, raw = _within(end, lambda: _exchange(
+                req, max(0.1, min(timeout, remaining)), context, end))
+        except _DeadlineExceeded:
+            message = "request exceeded the overall deadline"
+            if method not in _READ_METHODS:
+                message += (f"; the {method} may or may not have happened, "
+                            "read the target back before retrying")
+            raise ApiError(0, message) from None
         except (OSError, http.client.HTTPException) as e:
             # URLError, socket timeouts, resets and truncated bodies alike.
             reason = getattr(e, "reason", None) or e.__class__.__name__
@@ -286,7 +317,34 @@ def request(
                 last_error = error
                 continue
             raise error from None
+        if ok:
+            return _parse(raw, status, reply_headers) if raw else {}
+        body = raw.decode("utf-8", errors="replace")
+        error = _classify(status, _extract_message(body) or reason
+                          or "request failed", body)
+        retryable = (WRITE_RETRY_STATUSES if method not in _READ_METHODS
+                     else RETRY_STATUSES)
+        if status not in retryable or attempt >= max_retries:
+            raise error
+        delay = _retry_delay(reply_headers.get("Retry-After"), attempt)
+        if time.monotonic() + delay > end:
+            raise error
+        time.sleep(delay)
+        last_error = error
     raise last_error or ApiError(0, "request failed after retries")
+
+
+def _parse(raw: bytes, status: int, headers):
+    try:
+        return json.loads(raw.decode("utf-8", errors="replace"))
+    except json.JSONDecodeError:
+        ctype = str(headers.get("Content-Type", "unknown"))[:80]
+        raise ApiError(status, f"expected JSON but got {ctype}: a login, SSO or "
+                               "proxy page may have answered instead of the "
+                               "API") from None
+    except (ValueError, RecursionError):    # Python's limits on digits and depth
+        raise ApiError(status, "the reply is JSON that Python cannot read: nested "
+                               "too deeply, or a number with too many digits") from None
 
 
 def _retry_delay(retry_after: str | None, attempt: int) -> float:
@@ -309,7 +367,7 @@ def _extract_message(body: str) -> str:
     """Pull a human-readable message out of a JSON error body, if present."""
     try:
         parsed = json.loads(body)
-    except (json.JSONDecodeError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return ""
     if isinstance(parsed, dict):
         for key in ("message", "errorMessage", "error"):

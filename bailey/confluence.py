@@ -23,6 +23,7 @@ Env vars:
 """
 from __future__ import annotations
 
+import html
 import os
 import re
 from html.parser import HTMLParser
@@ -97,26 +98,56 @@ def _live_body(content: dict) -> str:
 
 _BLOCK_TAGS = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6",
                "table", "ul", "ol", "blockquote", "pre"}
+_CODE_TAG = "ac:plain-text-body"    # the body of a code or noformat macro
+_CDATA = "<![CDATA["
+
+
+def _escape_cdata(storage: str) -> str:
+    """Turn CDATA sections into escaped text, which HTMLParser does not drop."""
+    out, pos = [], 0
+    while (start := storage.find(_CDATA, pos)) >= 0:
+        end = storage.find("]]>", start)
+        if end < 0:
+            break
+        out += storage[pos:start], html.escape(storage[start + len(_CDATA):end],
+                                               quote=False)
+        pos = end + len("]]>")
+    return "".join(out) + storage[pos:]
 
 
 class _TextExtractor(HTMLParser):
-    """Minimal storage-format → plain text conversion. Stdlib only."""
+    """Minimal storage-format → plain text conversion. Stdlib only.
+
+    Prose is trimmed line by line. Code keeps its indentation and blank lines,
+    because YAML and Python change meaning without them.
+    """
 
     def __init__(self):
         super().__init__()
-        self.parts: list[str] = []
+        self.blocks: list[tuple[bool, list[str]]] = [(False, [])]   # (is code, parts)
 
     def handle_data(self, data):
-        self.parts.append(data)
+        self.blocks[-1][1].append(data)
 
     def handle_starttag(self, tag, attrs):
-        if tag in _BLOCK_TAGS:
-            self.parts.append("\n")
+        if tag == _CODE_TAG:
+            self.blocks.append((True, []))
+        elif tag in _BLOCK_TAGS:
+            self.handle_data("\n")
+
+    def handle_endtag(self, tag):
+        if tag == _CODE_TAG:
+            self.blocks.append((False, []))
 
     def text(self) -> str:
-        raw = "".join(self.parts)
-        lines = [ln.strip() for ln in raw.splitlines()]
-        return "\n".join(ln for ln in lines if ln)
+        out = []
+        for is_code, parts in self.blocks:
+            raw = "".join(parts)
+            if is_code:
+                out.append(raw.strip("\r\n"))
+            else:
+                out += (line.strip() for line in raw.splitlines())
+        return "\n".join(text for text in out if text)
 
 
 class Confluence:
@@ -196,7 +227,7 @@ class Confluence:
         page = self._content(page_id)
         storage = (page.get("body", {}).get("storage", {}) or {}).get("value", "")
         extractor = _TextExtractor()
-        extractor.feed(storage)
+        extractor.feed(_escape_cdata(storage))
         return {
             "id": page.get("id"),
             "title": page.get("title"),

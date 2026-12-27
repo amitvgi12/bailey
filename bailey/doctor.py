@@ -1,15 +1,18 @@
 """bailey doctor — is bailey set up, can it log in, and what may it read?
 
-Read-only, and it never prints the value of a setting, or any page or issue
-content. A successful read is not proof of a login: Confluence and Jira both
+Read-only, and it never prints the value of a setting (an error that quotes one
+shows its name instead), or any page or issue content. A successful read is not proof of a login: Confluence and Jira both
 answer 200 to anonymous visitors. So on a site URL the login is checked first,
 by asking who bailey is. The api.atlassian.com gateway rejects a bad token by
 itself, and a scoped token may lack the scope for that question.
 """
 from __future__ import annotations
 
+import contextlib
 import difflib
 import os
+import re
+import urllib.parse
 
 from . import __version__, _auth
 from ._http import ApiError, AuthError, BridgeError
@@ -61,6 +64,23 @@ def _unknown_settings() -> list[str]:
     return problems
 
 
+def _mask(text: str, names: list[str]) -> str:
+    """Replace the value of each setting, or the host of a URL, by its name."""
+    shown = {}
+    for name in names:
+        value = os.environ.get(name, "").strip()
+        shown[value.lower()] = name
+        if name.endswith("_URL"):
+            with contextlib.suppress(ValueError):
+                shown[(urllib.parse.urlsplit(value).hostname or "").lower()] = name
+    shown.pop("", None)
+    if not shown:
+        return text
+    longest_first = sorted(shown, key=len, reverse=True)
+    return re.sub("|".join(map(re.escape, longest_first)),
+                  lambda m: f"<{shown.get(m[0].lower(), 'hidden')}>", text, flags=re.I)
+
+
 def _check_product(product: str, adapter, names: list[str]) -> tuple[dict, list[int]]:
     result: dict = {"configured": True, "settings": names}
     checks: list[dict] = []
@@ -70,7 +90,7 @@ def _check_product(product: str, adapter, names: list[str]) -> tuple[dict, list[
         try:
             note = call()
         except BridgeError as e:
-            detail = str(e)
+            detail = _mask(str(e), [*names, "BAILEY_CA_BUNDLE"])
             if scope and isinstance(e, AuthError):
                 detail += f"; this needs the {scope} scope"
             checks.append({"name": name, "ok": False, "detail": detail})

@@ -18,7 +18,7 @@ The usual answers don't survive contact with a locked-down corporate machine:
 
 One tiny Python package. **Standard library only** — if a machine has Python 3.9+, bailey runs on it. Copy the folder, set two environment variables, and your agent can read and write enterprise systems through a CLI contract designed for non-humans:
 
-- **JSON on stdout, always.** Agents parse; humans can too.
+- **JSON on stdout, always**, in UTF-8. Agents parse; humans can too.
 - **Stable exit codes.** `0` ok · `1` error · `2` usage (bad arguments, a malformed id/key, or an unreadable or empty `--file`) · `3` auth · `4` not found · `5` version conflict. An agent can branch on `$?` without parsing prose.
 - **No interactive prompts, ever.** Everything arrives via args, files, or stdin.
 - **Optimistic concurrency.** `update-page --expect-version N` aborts (exit 5) if a human edited the page since the agent last read it. Autonomous writes without overwrite accidents.
@@ -158,7 +158,7 @@ Agents don't strictly need `kubectl` either — Kubernetes is just REST too. Nob
 1. **Zero dependencies is a feature, not a constraint.** Every dependency is a procurement conversation on a corporate machine.
 2. **The agent is the user.** Output, errors, and exit codes are the API.
 3. **Reads are free, writes are guarded.** Version checks and dry-runs make autonomous operation boring — the good kind of boring.
-4. **Adapters, not a tool.** Confluence and Jira today; the core (`_http.py`) is under 300 lines and any REST API is an afternoon away.
+4. **Adapters, not a tool.** Confluence and Jira today; the core (`_http.py`) is about 400 lines and any REST API is an afternoon away.
 
 ## Security notes
 
