@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1 — 2026-12-27
 
 - A `--file` that is missing, unreadable, a directory or not UTF-8 now exits `2`
   with the usual JSON error, instead of a traceback. Nothing is sent.

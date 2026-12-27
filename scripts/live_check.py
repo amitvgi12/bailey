@@ -42,7 +42,7 @@ def report(ok: bool, name: str, detail: str = "") -> None:
 def bailey(name: str, *args: str, stdin: str = "", expect: int = 0):
     """Run one real bailey command; return its JSON, or None if it went wrong."""
     proc = subprocess.run([sys.executable, "-m", "bailey", *args], cwd=ROOT,
-                          input=stdin, capture_output=True, text=True)
+                          input=stdin, capture_output=True, encoding="utf-8")
     ok = proc.returncode == expect
     detail = "" if ok else (f"exit {proc.returncode}, expected {expect}: "
                             + proc.stderr.strip()[-300:])
