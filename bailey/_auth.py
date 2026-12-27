@@ -24,6 +24,7 @@ from __future__ import annotations
 import math
 import re
 import time
+import urllib.parse
 
 from . import _http
 from ._http import ApiError, AuthError
@@ -45,6 +46,11 @@ _GATEWAY_PATHS = {
     "confluence": "/ex/confluence/{cloud}/wiki",
     "jira": "/ex/jira/{cloud}",
 }
+
+
+def is_cloud(base_url: str) -> bool:
+    host = (urllib.parse.urlsplit(base_url).hostname or "").lower()
+    return host.endswith(".atlassian.net") or host == "api.atlassian.com"
 
 
 def gateway_base(product: str, cloud_id: str) -> str:
@@ -167,6 +173,9 @@ def from_env(env, service: str, product: str):
     if cloud:
         base = gateway_base(product, cloud)   # scoped service-account token
     elif url:
+        if is_cloud(url) and url.lower().startswith("http:"):
+            raise AuthError(f"{prefix}URL must start with https:// for Atlassian "
+                            "Cloud: http:// would send the token unencrypted")
         base = url                            # site token (Cloud or DC)
     else:
         raise AuthError(f"{prefix}URL is not set (or {prefix}CLOUD_ID for "
@@ -175,4 +184,8 @@ def from_env(env, service: str, product: str):
         raise AuthError(f"{prefix}TOKEN is not set")
     if email:
         return base, {"bearer": None, "basic": (email, token)}, None
+    if not _TOKEN_CHARS.fullmatch(token):
+        # http.client would reject the header with an error that quotes the token.
+        raise AuthError(f"{prefix}TOKEN has a space, line break or non-ASCII "
+                        "character in it; copy the token again")
     return base, {"bearer": token, "basic": None}, None

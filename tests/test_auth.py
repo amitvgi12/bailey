@@ -4,13 +4,16 @@ scoped service-account tokens through api.atlassian.com.
 Run: python -m unittest discover tests -v
 The token-endpoint tests use a throwaway HTTP server on 127.0.0.1.
 """
+import contextlib
 import http.server
+import io
 import json
 import threading
 import unittest
 import urllib.parse
 from unittest.mock import patch
 
+from bailey import __main__ as cli
 from bailey import _auth
 from bailey._auth import ClientCredentials
 from bailey._http import ApiError, AuthError
@@ -141,6 +144,55 @@ class TestGatewayConfiguration(unittest.TestCase):
     def test_secret_is_not_in_repr(self):
         cc = ClientCredentials("cid", "csecret")
         self.assertNotIn("csecret", repr(cc))
+
+
+# ------------------------------------------------- static credentials
+class TestStaticCredentialSafety(unittest.TestCase):
+    """README: bailey never echoes credentials. W1: nor sends them unencrypted."""
+
+    def _run_cli(self, env):
+        err = io.StringIO()
+        with patch.dict("os.environ", env, clear=True), \
+                patch("bailey._http._open", side_effect=OSError("no network")) as net, \
+                patch("time.sleep"), contextlib.redirect_stderr(err), \
+                self.assertRaises(SystemExit) as ctx:
+            cli.main(["confluence", "spaces"])
+        return ctx.exception.code, err.getvalue(), net
+
+    def test_unusable_bearer_token_is_refused_without_echoing_it(self):
+        # http.client raises ValueError quoting the whole header, token included.
+        for token in ("SECRET\nPART", "SECRET\r\nX: y", "SECRET PART", "SECRET\u2019"):
+            with self.subTest(token=token):
+                code, err, net = self._run_cli({
+                    "BAILEY_CONFLUENCE_URL": "https://wiki.example.com",
+                    "BAILEY_CONFLUENCE_TOKEN": token})
+                self.assertEqual(code, 3)
+                self.assertEqual(json.loads(err)["exit_code"], 3)
+                self.assertNotIn("SECRET", err)
+                net.assert_not_called()
+
+    def test_basic_password_may_hold_any_character(self):
+        # Pre-7.9 Server uses username + password; Basic is base64-encoded.
+        _, static, _ = _auth.from_env({
+            "BAILEY_JIRA_URL": "https://jira.example.com",
+            "BAILEY_JIRA_EMAIL": "me", "BAILEY_JIRA_TOKEN": "p\u00e4ss word"},
+            "JIRA", "jira")
+        self.assertEqual(static["basic"], ("me", "p\u00e4ss word"))
+
+    def test_plain_http_to_atlassian_cloud_is_refused_before_any_request(self):
+        for url in ("http://acme.atlassian.net", "HTTP://Acme.Atlassian.NET/wiki"):
+            with self.subTest(url=url):
+                code, err, net = self._run_cli({
+                    "BAILEY_CONFLUENCE_URL": url, "BAILEY_CONFLUENCE_TOKEN": "t"})
+                self.assertEqual(code, 3)
+                self.assertIn("https://", err)
+                net.assert_not_called()
+
+    def test_plain_http_to_a_self_hosted_instance_still_works(self):
+        base, _, _ = _auth.from_env({
+            "BAILEY_JIRA_URL": "http://jira.internal", "BAILEY_JIRA_TOKEN": "t"},
+            "JIRA", "jira")
+        self.assertEqual(base, "http://jira.internal")
 
 
 # --------------------------------------------------------- token minting

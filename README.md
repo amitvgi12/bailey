@@ -170,7 +170,7 @@ python3 scripts/live_check.py                                            # reads
 python3 scripts/live_check.py --write-space TEST --write-issue TEST-1    # throwaway targets
 ```
 
-On Confluence **Cloud**, bailey uses the v1 REST API. Atlassian's current v1 spec no longer lists the endpoints behind `get-page`, `create-page`, `update-page` and `spaces`, so they may stop working; moving to v2 is on the roadmap. Data Center is not affected.
+**Known problem on Confluence Cloud:** expect `get-page`, `create-page`, `update-page` and `spaces` to fail with `HTTP 410`. They call v1 REST endpoints that Atlassian has deprecated, and since 2026-12-22 users of other tools report that those endpoints are gone. Confluence `search`, all Jira commands and Data Center are not affected. The next release moves these commands to the v2 API.
 
 Personal project; not affiliated with or endorsed by Atlassian or any employer.
 

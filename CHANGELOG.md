@@ -1,9 +1,14 @@
 # Changelog
 
-## 0.2.0 — 2026-12-15
+## 0.2.0 — 2026-12-27
 
 **Upgrade from 0.1.0.** 0.1.0 can send your Atlassian token to another host, or
 over plain HTTP, when the server answers with a redirect (details below).
+
+**Known problem:** on Confluence Cloud, expect `get-page`, `create-page`,
+`update-page` and `spaces` to fail with `HTTP 410`, in 0.1.0 as well, because
+Atlassian is removing the v1 endpoints they call. The next release moves them to
+the v2 API. `search`, Jira and Data Center are not affected.
 
 Commands:
 
@@ -45,6 +50,10 @@ Security fixes from the 2026-12-10 audit:
   a malformed one exits `2` (new `UsageError`) without making a request.
 - Writes are retried only on `429` and `503`; a `502`/`504` can arrive after
   the server applied the write, so retrying could duplicate a page or comment.
+- A bearer token with a space, line break or non-ASCII character in it exits `3`.
+  0.1.0 crashed with a traceback that printed the token.
+- An `http://` URL for an Atlassian Cloud site exits `3` before any request;
+  0.1.0 sent the token unencrypted. Self-hosted `http://` URLs still work.
 - A `Retry-After` of NaN, infinity, a negative number or an HTTP-date falls
   back to exponential backoff instead of crashing in `time.sleep`.
 - Release pipeline: every action pinned to a commit SHA (Dependabot keeps them
