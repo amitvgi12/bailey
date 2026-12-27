@@ -159,10 +159,10 @@ Agents don't strictly need `kubectl` either — Kubernetes is just REST too. Nob
 
 - [x] PyPI release (`bailey-bridge`)
 - [x] Confluence Cloud REST v2
+- [ ] `bailey doctor` — check of connectivity, credentials and scopes
 - [ ] Attachment upload/download
 - [ ] Adapter: ServiceNow
 - [ ] Adapter: generic OpenAPI-described REST endpoints
-- [ ] `bailey doctor` — connectivity/auth self-check
 
 ## Status & disclaimer
 
