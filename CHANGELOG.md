@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 — unreleased
+## 0.3.0 — 2026-12-27
 
 On Confluence Cloud, `get-page`, `create-page`, `update-page` and `spaces` now use
 REST v2, because Atlassian is removing the v1 endpoints (`HTTP 410`).
