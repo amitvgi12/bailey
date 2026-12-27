@@ -11,6 +11,20 @@
 - An empty body, from a file or from stdin, now exits `2`. It used to blank the page
   and exit `0`, for example when the command before the pipe failed. To blank a page
   on purpose, send `<p></p>`.
+- `get-page --text` now includes code blocks, with their indentation, and link text.
+  They were dropped without a warning.
+- Output is always UTF-8. It used to follow the locale, so a character outside it (on
+  Windows, often anything beyond Western European letters) crashed bailey with exit
+  `1` after a write that had succeeded. **On Windows, read the output as UTF-8.**
+- The 300-second deadline now covers the whole exchange. A server that sent its
+  headers or chunk sizes slowly could still hang bailey, although 0.2.0 said it could
+  not. A write that hits the deadline now says that it may have happened.
+- A reply that is nested too deeply or holds a very long number, and an error reply
+  that breaks off, now give the usual JSON error instead of a traceback.
+- A `BAILEY_CA_BUNDLE` that is not a PEM certificate file now exits `3` with a clear
+  message instead of a traceback.
+- `bailey doctor` shows a setting's name where an error would quote its value, such as
+  the CA bundle path or the host name.
 
 ## 0.4.0 — 2026-12-27
 

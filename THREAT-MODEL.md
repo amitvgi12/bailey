@@ -92,7 +92,7 @@ the repository. `tests/` is never installed.
 - sinks: `urllib.request.urlopen`, `time.sleep`, `json.loads` of response bodies.
 
 ### S2 Configuration and credentials
-- paths: `bailey/_auth.py`, `bailey/confluence.py`, `bailey/jira.py`
+- paths: `bailey/_auth.py`, `bailey/confluence.py`, `bailey/jira.py`, `bailey/doctor.py`
 - reached by: P5, P2 (the token endpoint's reply)
 - input: `BAILEY_CONFLUENCE_*` and `BAILEY_JIRA_*` environment variables; the JSON reply of
   `auth.atlassian.com/oauth/token`.
@@ -142,7 +142,7 @@ the repository. `tests/` is never installed.
 - sinks: shell commands that the agent runs, writes to Confluence.
 
 ### S5 Output to the agent
-- paths: `bailey/__main__.py`, `bailey/confluence.py`
+- paths: `bailey/__main__.py`, `bailey/confluence.py`, `bailey/doctor.py`
 - reached by: P1, P2
 - input: page bodies converted to text, API JSON, error messages extracted from response bodies.
 - invariants:

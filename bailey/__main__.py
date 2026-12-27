@@ -10,6 +10,7 @@ Agent-first contract:
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import sys
 
@@ -20,7 +21,11 @@ from .jira import Jira
 
 
 def _emit(data) -> None:
-    print(json.dumps(data, indent=2, ensure_ascii=False))
+    try:
+        text = json.dumps(data, indent=2, ensure_ascii=False)
+    except RecursionError:
+        raise BridgeError("the reply is nested too deeply to print") from None
+    print(text)
 
 
 def _fail(err: BridgeError) -> None:
@@ -117,6 +122,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> None:
+    # Left alone, stdout follows the locale, and a character outside it would
+    # crash bailey after a write that succeeded. Half a surrogate pair is the one
+    # thing UTF-8 cannot carry; backslashreplace writes it as a JSON escape.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     args = build_parser().parse_args(argv)
     try:
         if args.service == "doctor":
