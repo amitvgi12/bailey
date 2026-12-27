@@ -319,4 +319,9 @@ def _extract_message(body: str) -> str:
         msgs = parsed.get("errorMessages")
         if isinstance(msgs, list) and msgs:
             return "; ".join(str(m) for m in msgs)
+        errors = parsed.get("errors")   # Confluence v2; in Jira this is a dict
+        if isinstance(errors, list):
+            return "; ".join(e[key] for e in errors if isinstance(e, dict)
+                             for key in ("title", "detail")
+                             if isinstance(e.get(key), str) and e[key])
     return ""

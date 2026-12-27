@@ -41,7 +41,7 @@ class TestConfluenceConstruction(unittest.TestCase):
 
 class TestOptimisticConcurrency(unittest.TestCase):
     def setUp(self):
-        self.client = Confluence("https://acme.atlassian.net", bearer="t")
+        self.client = Confluence("https://wiki.example.com", bearer="t")
         self.live_page = {
             "id": "123", "title": "Runbook",
             "version": {"number": 7},
