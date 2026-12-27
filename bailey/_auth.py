@@ -22,6 +22,7 @@ Nothing here writes to disk, prompts, or prints a credential.
 from __future__ import annotations
 
 import math
+import os
 import re
 import time
 import urllib.parse
@@ -121,14 +122,28 @@ def _lifetime(expires_in) -> float:
     return min(seconds, _MAX_EXPIRY)
 
 
-def send(method: str, url: str, static: dict, oauth: ClientCredentials | None, **kw):
+def read_only() -> bool:
+    """BAILEY_READ_ONLY: on for any value but an explicit no, so a typo is safe."""
+    value = os.environ.get("BAILEY_READ_ONLY", "").strip().lower()
+    return value not in ("", "0", "false", "no", "off")
+
+
+def send(method: str, url: str, static: dict, oauth: ClientCredentials | None, *,
+         is_read: bool = False, **kw):
     """One request with the adapter's credentials.
+
+    Every API call goes through here, so this is where BAILEY_READ_ONLY is
+    enforced: only GET and HEAD pass, or a POST that its adapter declares to be
+    a read (`is_read`, for a search). A new command is refused until it does.
 
     With OAuth, a 401 means the token expired or was revoked early: mint a
     new one and retry once. A 401 is sent before the request is processed,
     so the retry is safe for writes too. A 403 (missing scope or permission)
     is not retried: a new token has the same scopes.
     """
+    if method not in ("GET", "HEAD") and not is_read and read_only():
+        raise AuthError("refused: BAILEY_READ_ONLY is set, so bailey does not "
+                        "write; nothing was changed")
     if oauth is None:
         return _http.request(method, url, **static, **kw)
     try:
