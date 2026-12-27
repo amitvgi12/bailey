@@ -1,6 +1,24 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 2026-12-27
+
+**Upgrade from 0.1.0.** 0.1.0 can send your Atlassian token to another host, or
+over plain HTTP, when the server answers with a redirect (details below).
+
+**Known problem:** on Confluence Cloud, expect `get-page`, `create-page`,
+`update-page` and `spaces` to fail with `HTTP 410`, in 0.1.0 as well, because
+Atlassian is removing the v1 endpoints they call. The next release moves them to
+the v2 API. `search`, Jira and Data Center are not affected.
+
+Commands:
+
+- `jira search` uses `/rest/api/2/search/jql` on Cloud, because Atlassian is
+  removing `/rest/api/2/search` (CHANGE-2046). Cloud replies now carry `isLast`
+  and `nextPageToken` instead of `total`, and Cloud rejects a JQL query with no
+  search restriction. Data Center is unchanged.
+- `create-page` has `--dry-run`. The README promised it on every mutating
+  command, but `create-page` lacked it.
+- `scripts/live_check.py` checks bailey against a real site, read-only by default.
 
 Atlassian Cloud service accounts, through the `api.atlassian.com` gateway:
 
@@ -22,7 +40,7 @@ Security fixes from the 2026-12-10 audit:
 - A `2xx` reply that is not JSON (for example an SSO login page) is an error,
   and writes (`create-page`, `update-page`, `comment`) must return an `id`, so a
   write that never happened can no longer exit `0`.
-- Response bodies are capped at 32 MiB, and each command has one 300-second
+- Response bodies are capped at 32 MiB, and each request has one 300-second
   deadline across reads, retries and backoff. A slow-drip server can no longer
   hang the CLI. Socket timeouts and truncated bodies now map to exit `1` with
   JSON on stderr instead of an uncaught exception. A network error during a
@@ -32,6 +50,10 @@ Security fixes from the 2026-12-10 audit:
   a malformed one exits `2` (new `UsageError`) without making a request.
 - Writes are retried only on `429` and `503`; a `502`/`504` can arrive after
   the server applied the write, so retrying could duplicate a page or comment.
+- A bearer token with a space, line break or non-ASCII character in it exits `3`.
+  0.1.0 crashed with a traceback that printed the token.
+- An `http://` URL for an Atlassian Cloud site exits `3` before any request;
+  0.1.0 sent the token unencrypted. Self-hosted `http://` URLs still work.
 - A `Retry-After` of NaN, infinity, a negative number or an HTTP-date falls
   back to exponential backoff instead of crashing in `time.sleep`.
 - Release pipeline: every action pinned to a commit SHA (Dependabot keeps them

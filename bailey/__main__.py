@@ -13,11 +13,10 @@ import argparse
 import json
 import sys
 
+from . import __version__
 from ._http import BridgeError
 from .confluence import Confluence
 from .jira import Jira
-
-__version__ = "0.1.0"
 
 
 def _emit(data) -> None:
@@ -67,6 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
     cp.add_argument("--title", required=True)
     cp.add_argument("--file", required=True, help="storage-format body ('-' = stdin)")
     cp.add_argument("--parent-id")
+    cp.add_argument("--dry-run", action="store_true")
 
     up = cc.add_parser("update-page",
                        help="Update a page with optimistic version safety")
@@ -113,7 +113,8 @@ def main(argv=None) -> None:
             elif args.command == "create-page":
                 _emit(client.create_page(args.space, args.title,
                                          _read_body(args),
-                                         parent_id=args.parent_id))
+                                         parent_id=args.parent_id,
+                                         dry_run=args.dry_run))
             elif args.command == "update-page":
                 body = _read_body(args) if args.file else None
                 _emit(client.update_page(

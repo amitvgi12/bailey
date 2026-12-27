@@ -57,7 +57,10 @@ class Jira:
         return self._req("GET", f"/issue/{key}", params={"fields": fields})
 
     def search(self, jql: str, limit: int = 25):
-        return self._req("POST", "/search",
+        # Cloud is removing /search (Atlassian CHANGE-2046); its replacement
+        # returns isLast/nextPageToken instead of total. Data Center keeps /search.
+        path = "/search/jql" if _auth.is_cloud(self.base) else "/search"
+        return self._req("POST", path,
                          json_body={"jql": jql, "maxResults": limit,
                                     "fields": ["summary", "status", "assignee"]})
 
