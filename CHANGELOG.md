@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- A `--file` that is missing, unreadable, a directory or not UTF-8 now exits `2`
+  with the usual JSON error, instead of a traceback. Nothing is sent.
+- `--file -` always reads stdin as UTF-8, like a file. It used to follow the
+  locale, which could save garbled text (`Ã©` for `é`) and exit `0`.
+- `update-page --file ""` (often an unset shell variable) now exits `2`. It used to
+  save the old text as a new version and exit `0`.
+- An empty body, from a file or from stdin, now exits `2`. It used to blank the page
+  and exit `0`, for example when the command before the pipe failed. To blank a page
+  on purpose, send `<p></p>`.
+
 ## 0.4.0 — 2026-12-27
 
 - `BAILEY_READ_ONLY=1` makes bailey refuse every write (`create-page`,

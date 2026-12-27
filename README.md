@@ -19,7 +19,7 @@ The usual answers don't survive contact with a locked-down corporate machine:
 One tiny Python package. **Standard library only** — if a machine has Python 3.9+, bailey runs on it. Copy the folder, set two environment variables, and your agent can read and write enterprise systems through a CLI contract designed for non-humans:
 
 - **JSON on stdout, always.** Agents parse; humans can too.
-- **Stable exit codes.** `0` ok · `1` error · `2` usage (bad arguments or a malformed id/key) · `3` auth · `4` not found · `5` version conflict. An agent can branch on `$?` without parsing prose.
+- **Stable exit codes.** `0` ok · `1` error · `2` usage (bad arguments, a malformed id/key, or an unreadable or empty `--file`) · `3` auth · `4` not found · `5` version conflict. An agent can branch on `$?` without parsing prose.
 - **No interactive prompts, ever.** Everything arrives via args, files, or stdin.
 - **Optimistic concurrency.** `update-page --expect-version N` aborts (exit 5) if a human edited the page since the agent last read it. Autonomous writes without overwrite accidents.
 - **`--dry-run` on every mutating command.** See the exact payload before anything is sent.
