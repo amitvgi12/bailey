@@ -182,7 +182,7 @@ Agents don't strictly need `kubectl` either — Kubernetes is just REST too. Nob
 
 ## Status & disclaimer
 
-v0.4.1 — young, with a full unit suite. On 2026-12-27 every Confluence and Jira command worked on a live Cloud site, reads and writes: v0.4.1 with a service account's OAuth credentials, and v0.3.0 with an unscoped API token. Scoped tokens and Data Center are not yet verified live. Validate against your own instance before trusting it with production wikis:
+v0.4.1 — young, with a full unit suite. On 2026-12-27 every Confluence and Jira command worked on a live Cloud site, reads and writes: v0.4.1 with a service account's OAuth credentials and with a user's scoped API tokens, and v0.3.0 with an unscoped API token. Data Center, and a service account's API token used without OAuth, are not yet verified live. Validate against your own instance before trusting it with production wikis:
 
 ```bash
 python3 scripts/live_check.py                                            # reads only
