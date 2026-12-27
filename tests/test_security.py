@@ -162,7 +162,7 @@ class TestNonJsonSuccessIsAnError(unittest.TestCase):
     @patch("bailey.confluence._http.request")
     def test_create_page_without_id_is_an_error(self, mock_req):
         mock_req.return_value = {}
-        c = Confluence("https://acme.atlassian.net", bearer="t")
+        c = Confluence("https://wiki.example.com", bearer="t")
         with self.assertRaises(ApiError):
             c.create_page("OPS", "T", "<p>x</p>")
 
@@ -172,7 +172,7 @@ class TestNonJsonSuccessIsAnError(unittest.TestCase):
                 "body": {"storage": {"value": "<p>old</p>"}}}
         mock_req.side_effect = lambda method, url, **kw: (
             live if method == "GET" else {})
-        c = Confluence("https://acme.atlassian.net", bearer="t")
+        c = Confluence("https://wiki.example.com", bearer="t")
         with self.assertRaises(ApiError):
             c.update_page("123", storage_body="<p>new</p>", expect_version=7)
 

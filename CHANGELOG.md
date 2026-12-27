@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.3.0 — 2026-12-27
+
+On Confluence Cloud, `get-page`, `create-page`, `update-page` and `spaces` now use
+REST v2, because Atlassian is removing the v1 endpoints (`HTTP 410`).
+`search` stays on v1, which Atlassian still supports. Data Center is unchanged.
+
+**Scoped tokens and service accounts need new scopes:** `read:page:confluence`,
+`write:page:confluence` and `read:space:confluence`. Unscoped API tokens need no
+change.
+
+Replies keep the v1 field names. What differs on Cloud:
+
+- `version.by` holds only an `accountId`. v2 does not return the author's name.
+- `get-page` makes a second request for the space key. If the token may not read
+  spaces, the page is still returned, with a `warnings` list.
+- `get-page` also reads blog posts, as before. `update-page` changes pages only.
+- `update-page` refuses a page that is not published. v2 would restore a trashed
+  page and drop the new text.
+- `update-page --minor` still saves, and says in `warnings` that v2 has no
+  minor-edit field.
+- `create-page` without `--parent-id` puts the page under the space homepage.
+- The `--dry-run` payloads show the v2 request, and `create-page --dry-run` makes
+  one read request to look up the space.
+
+Fixes, on Data Center too:
+
+- A title-only `update-page` stops if the server did not return the page body,
+  instead of blanking the page.
+
 ## 0.2.0 — 2026-12-27
 
 **Upgrade from 0.1.0.** 0.1.0 can send your Atlassian token to another host, or

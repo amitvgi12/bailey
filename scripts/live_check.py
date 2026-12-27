@@ -87,11 +87,17 @@ def check_confluence(space: str | None) -> None:
     # The race --expect-version cannot see: someone saves between bailey's read
     # and its write. The live version is now 2, so a second "version 2" is stale.
     name = "Confluence itself rejects an out-of-date version number"
+    body = {"value": "<p>stale</p>", "representation": "storage"}
+    client = Confluence.from_env()
     try:
-        Confluence.from_env()._req("PUT", f"/content/{pid}", json_body={
-            "type": "page", "title": title, "version": {"number": 2},
-            "body": {"storage": {"value": "<p>stale</p>",
-                                 "representation": "storage"}}})
+        if client.cloud:
+            client._req_v2("PUT", f"/pages/{pid}", json_body={
+                "id": pid, "status": "current", "title": title,
+                "version": {"number": 2}, "body": body})
+        else:
+            client._req("PUT", f"/content/{pid}", json_body={
+                "type": "page", "title": title, "version": {"number": 2},
+                "body": {"storage": body}})
         report(False, name, "it was ACCEPTED, so a concurrent edit can be lost")
     except ConflictError:
         report(True, name)

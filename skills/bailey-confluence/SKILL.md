@@ -61,6 +61,8 @@ bailey confluence update-page --id 123456 --file /tmp/body.xml \
 # review, then run again without --dry-run
 ```
 
+If the reply has a `warnings` list, the command worked; tell the user what it says.
+
 New pages:
 
 ```bash
@@ -89,7 +91,7 @@ Bodies use Confluence **storage format** (XHTML-like). Simple, safe subset:
 | Symptom | Meaning | Action |
 |---|---|---|
 | exit 2 | malformed page id / issue key or bad arguments | fix the id (digits only for pages); never "escape" around the check |
-| exit 3 | token missing/expired/insufficient, or a service account lacks a scope (HTTP 403) | ask user to refresh the token or have an admin add the scope; never retry with other credentials |
+| exit 3 | token missing/expired/insufficient, or a service account lacks a scope (HTTP 401 or 403) | ask user to refresh the token or have an admin add the scope; never retry with other credentials |
 | exit 4 | wrong page ID or no permission | confirm ID with `search` |
 | exit 5 | page edited since read | re-read, re-apply, one retry |
 | network error after retries | proxy/VPN issue | report; suggest user checks connectivity |

@@ -82,7 +82,10 @@ With `CLIENT_ID`/`CLIENT_SECRET`, bailey exchanges them at
 `https://auth.atlassian.com/oauth/token` for a 60-minute access token, keeps it in
 memory for the one command, and requests a new one on expiry or a `401`. Pages and
 comments written this way are attributed to the service account, not to you.
-A missing scope shows up as exit `3` (`HTTP 403`). For Jira, the classic scopes are
+A missing scope shows up as exit `3` (`HTTP 401` or `403`). Confluence needs the granular
+scopes `read:page:confluence` and `read:space:confluence` to read, `write:page:confluence`
+to write, and the classic scope `search:confluence` to search; other classic scopes do not
+work with the v2 API that bailey uses on Cloud. For Jira, the classic scopes are
 `read:jira-work` to read and search, and `write:jira-work` to comment. If you use `BAILEY_CA_BUNDLE`,
 it must also cover `api.atlassian.com` and `auth.atlassian.com`, as a TLS-inspection
 CA does.
@@ -155,22 +158,28 @@ Agents don't strictly need `kubectl` either — Kubernetes is just REST too. Nob
 ## Roadmap
 
 - [x] PyPI release (`bailey-bridge`)
-- [ ] Confluence Cloud REST v2 (see Status)
+- [x] Confluence Cloud REST v2
+- [ ] `bailey doctor` — check of connectivity, credentials and scopes
 - [ ] Attachment upload/download
 - [ ] Adapter: ServiceNow
 - [ ] Adapter: generic OpenAPI-described REST endpoints
-- [ ] `bailey doctor` — connectivity/auth self-check
 
 ## Status & disclaimer
 
-v0.2.0 — young, with a full unit suite but not yet verified against a live Atlassian site; that includes service-account auth. Validate against your own instance before trusting it with production wikis:
+v0.3.0 — young, with a full unit suite. On 2026-12-27 every Confluence and Jira command worked on a live Cloud site with an unscoped API token, reads and writes. Service accounts, scoped tokens and Data Center are not yet verified live. Validate against your own instance before trusting it with production wikis:
 
 ```bash
 python3 scripts/live_check.py                                            # reads only
 python3 scripts/live_check.py --write-space TEST --write-issue TEST-1    # throwaway targets
 ```
 
-**Known problem on Confluence Cloud:** expect `get-page`, `create-page`, `update-page` and `spaces` to fail with `HTTP 410`. They call v1 REST endpoints that Atlassian has deprecated, and since 2026-12-22 users of other tools report that those endpoints are gone. Confluence `search`, all Jira commands and Data Center are not affected. The next release moves these commands to the v2 API.
+On Confluence **Cloud**, bailey uses REST v2, because Atlassian is removing the v1 page and space endpoints (0.2.0 and earlier can fail there with `HTTP 410`). Data Center stays on v1. bailey keeps the v1 field names on both, with these differences on Cloud:
+
+- `version.by` holds only an `accountId`, not a name.
+- `update-page --minor` saves the edit but cannot mark it as minor; the reply says so in `warnings`.
+- `create-page` without `--parent-id` puts the page under the space homepage.
+- `create-page --dry-run` makes one read request, to look up the space.
+- `update-page` works on published pages only, not on blog posts, archived pages or trashed pages.
 
 Personal project; not affiliated with or endorsed by Atlassian or any employer.
 
