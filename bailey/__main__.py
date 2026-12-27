@@ -15,7 +15,7 @@ import json
 import sys
 
 from . import __version__, doctor
-from ._http import BridgeError, UsageError
+from ._http import BridgeError, UsageError, is_text
 from .confluence import Confluence
 from .jira import Jira
 
@@ -32,6 +32,14 @@ def _fail(err: BridgeError) -> None:
     print(json.dumps({"error": str(err), "exit_code": err.exit_code}),
           file=sys.stderr)
     sys.exit(err.exit_code)
+
+
+def _check_text(args: argparse.Namespace) -> None:
+    for name, value in vars(args).items():
+        # A file name may hold any bytes: it is opened, never sent.
+        if name != "file" and isinstance(value, str) and not is_text(value):
+            raise UsageError(f"--{name.replace('_', '-')} is not valid UTF-8 text; "
+                             "nothing was sent")
 
 
 def _read_body(path: str) -> str:
@@ -129,6 +137,7 @@ def main(argv=None) -> None:
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     args = build_parser().parse_args(argv)
     try:
+        _check_text(args)
         if args.service == "doctor":
             report, code = doctor.run()
             _emit(report)
