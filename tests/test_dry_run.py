@@ -38,10 +38,11 @@ WRITES = {
 def _commands():
     """Every (service, command) the parser knows."""
     def choices(parser):
-        return next(a.choices for a in parser._actions if isinstance(a.choices, dict))
+        return next((a.choices for a in parser._actions
+                     if isinstance(a.choices, dict)), {})
     return {(service, command)
             for service, sub in choices(cli.build_parser()).items()
-            for command in choices(sub)}
+            for command in choices(sub) or [None]}
 
 
 def _run(argv, stdin="<p>new</p>"):
@@ -58,7 +59,8 @@ def _run(argv, stdin="<p>new</p>"):
 class TestDryRun(unittest.TestCase):
     def test_every_command_is_classified_as_read_or_write(self):
         # A new command fails here until it is listed, and so tested, above.
-        self.assertEqual(_commands(), set(READS) | set(WRITES))
+        # `doctor` has tests of its own that it only reads: test_doctor.py.
+        self.assertEqual(_commands(), set(READS) | set(WRITES) | {("doctor", None)})
 
     def test_every_write_has_a_dry_run_that_sends_no_write(self):
         for command, args in WRITES.items():

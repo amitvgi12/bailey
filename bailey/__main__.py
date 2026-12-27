@@ -13,7 +13,7 @@ import argparse
 import json
 import sys
 
-from . import __version__
+from . import __version__, doctor
 from ._http import BridgeError
 from .confluence import Confluence
 from .jira import Jira
@@ -79,6 +79,10 @@ def build_parser() -> argparse.ArgumentParser:
     up.add_argument("--minor", action="store_true")
     up.add_argument("--dry-run", action="store_true")
 
+    # -------------------------------------------------------------- doctor
+    services.add_parser("doctor", help="Check settings, login and read access "
+                                       "(read-only)")
+
     # ---------------------------------------------------------------- jira
     jira = services.add_parser("jira", help="Jira bridge")
     jc = jira.add_subparsers(dest="command", required=True)
@@ -101,7 +105,12 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> None:
     args = build_parser().parse_args(argv)
     try:
-        if args.service == "confluence":
+        if args.service == "doctor":
+            report, code = doctor.run()
+            _emit(report)
+            if code:
+                sys.exit(code)
+        elif args.service == "confluence":
             client = Confluence.from_env()
             if args.command == "get-page":
                 _emit(client.page_text(args.id) if args.text

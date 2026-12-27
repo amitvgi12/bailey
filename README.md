@@ -98,6 +98,18 @@ Ambiguous or partial settings (for example `CLIENT_ID` together with `TOKEN`, or
 
 Tokens live in environment variables only — never in arguments (visible in `ps`/shell history) and never in files bailey writes.
 
+## Check your setup
+
+```bash
+bailey doctor
+```
+
+It reports, as JSON, which settings are set (names only, never values), whether the
+login works, what the token may read, and whether read-only mode is on. It exits `0`
+when everything it can check is fine. It never writes, so it cannot confirm that
+writes are allowed. A misspelled setting such as `BAILEY_READONLY` is a failure,
+because it would otherwise do nothing without telling you.
+
 ## Use
 
 ```bash
@@ -163,14 +175,14 @@ Agents don't strictly need `kubectl` either — Kubernetes is just REST too. Nob
 
 - [x] PyPI release (`bailey-bridge`)
 - [x] Confluence Cloud REST v2
-- [ ] `bailey doctor` — check of connectivity, credentials and scopes
+- [x] `bailey doctor` — check of connectivity, credentials and scopes
 - [ ] Attachment upload/download
 - [ ] Adapter: ServiceNow
 - [ ] Adapter: generic OpenAPI-described REST endpoints
 
 ## Status & disclaimer
 
-v0.3.0 — young, with a full unit suite. On 2026-12-27 every Confluence and Jira command worked on a live Cloud site with an unscoped API token, reads and writes. Service accounts, scoped tokens and Data Center are not yet verified live. Validate against your own instance before trusting it with production wikis:
+v0.4.0 — young, with a full unit suite. On 2026-12-27 every Confluence and Jira command worked on a live Cloud site with an unscoped API token, reads and writes. Service accounts, scoped tokens and Data Center are not yet verified live. Validate against your own instance before trusting it with production wikis:
 
 ```bash
 python3 scripts/live_check.py                                            # reads only
