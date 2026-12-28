@@ -10,7 +10,9 @@ Writes happen only where you name a target. Use a throwaway space and issue:
 
     python3 scripts/live_check.py --write-space TEST --write-issue TEST-1
 
---write-space creates one page and leaves it there for you to delete.
+--write-space creates one page with a comment and leaves it for you to delete.
+--write-issue adds a comment. Creating an issue and changing a status are only
+tried with --dry-run, because this script cannot know what your project allows.
 Page and issue content is never printed, and neither are credentials.
 Exit status: 0 when every check passed, else 1.
 """
@@ -62,8 +64,10 @@ def check_confluence(space: str | None) -> None:
     if results:
         bailey("confluence get-page", "confluence", "get-page",
                "--id", str(results[0]["id"]), "--text")
+        bailey("confluence comments", "confluence", "comments",
+               "--id", str(results[0]["id"]))
     else:
-        print("SKIP  confluence get-page: search returned no page to read")
+        print("SKIP  confluence get-page and comments: search returned no page to read")
     if not space:
         print("SKIP  confluence writes: pass --write-space KEY")
         return
@@ -76,6 +80,13 @@ def check_confluence(space: str | None) -> None:
     if not page:
         return
     pid = str(page["id"])
+    bailey("confluence comment", "confluence", "comment", "--id", pid,
+           "--body", "first line\nif a < b & c: stop")
+    read = bailey("confluence comments on the new page", "confluence", "comments",
+                  "--id", pid)
+    texts = [c["text"] for c in (read or {}).get("results", [])]
+    report(texts == ["first line\nif a < b & c: stop"],
+           "the comment reads back as it was written")
     update = ("confluence", "update-page", "--id", pid, "--file", "-")
     bailey("update-page --dry-run", *update, "--expect-version", "1", "--dry-run",
            stdin="<p>two</p>")
@@ -112,9 +123,17 @@ def check_jira(issue: str | None) -> None:
                    "created >= -3650d order by created desc", "--limit", "1")
     issues = (found or {}).get("issues") or []
     if issues:
-        bailey("jira get-issue", "jira", "get-issue", "--key", issues[0]["key"])
+        key = issues[0]["key"]
+        bailey("jira get-issue", "jira", "get-issue", "--key", key)
+        bailey("jira comments", "jira", "comments", "--key", key)
+        moves = bailey("jira transitions", "jira", "transitions", "--key", key)
+        moves = (moves or {}).get("transitions") or []
+        if moves:
+            bailey("jira transition --dry-run", "jira", "transition", "--key", key,
+                   "--to", moves[0]["id"], "--dry-run")
     else:
-        print("SKIP  jira get-issue: search returned no issue to read")
+        print("SKIP  jira get-issue, comments and transitions: search returned no "
+              "issue to read")
     if issue:
         bailey("jira comment", "jira", "comment", "--key", issue,
                "--body", "bailey live check")

@@ -4,11 +4,12 @@ description: >-
   Read, search, create, and safely update Confluence pages from the command
   line using the zero-dependency `bailey` CLI. Use this skill whenever the
   user asks to read a Confluence page, update or edit a wiki page, publish a
-  runbook or documentation to Confluence, search the wiki, list spaces, or
+  runbook or documentation to Confluence, read or add comments on a page, find
+  the pages under a page, search the wiki, list spaces, or
   sync generated content (reports, RCAs, checklists) into Confluence — even
   if they just say "put this on the wiki", "update the docs page", or
   "what does our runbook say". Works in locked-down environments: needs only
-  Python 3.9+ and two environment variables.
+  Python 3.9+ and two or three environment variables.
 ---
 
 # bailey-confluence
@@ -46,8 +47,17 @@ conflict (someone edited the page since you read it).
 bailey confluence get-page --id <PAGE_ID> --text     # plain text, easiest to reason about
 bailey confluence get-page --id <PAGE_ID>            # full JSON incl. storage body + version
 bailey confluence search --cql 'space = OPS and title ~ "deploy"' --limit 10
+bailey confluence search --cql 'parent = <PAGE_ID>'  # the pages under a page
+bailey confluence comments --id <PAGE_ID>            # page and inline comments, with replies
 bailey confluence spaces
 ```
+
+- `~~text~~` in `--text` output is struck out on the page: it no longer applies.
+- A `warnings` list means that something is missing from the reply, such as an image, a
+  macro, or results beyond `--limit` (25 by default). Raise `--limit` if you need them all,
+  and tell the user what you could not see.
+- **Never build an update from `--text`.** It drops the formatting. Edit
+  `body.storage.value` from `get-page` without `--text`.
 
 ## Writing — the safety ritual (ALWAYS follow, in order)
 
@@ -73,7 +83,14 @@ bailey confluence create-page --space OPS --title "RCA 2026-07-04" --file /tmp/r
 # review, then run again without --dry-run
 ```
 
-Bodies use Confluence **storage format** (XHTML-like). Simple, safe subset:
+Comments take plain text, not storage format:
+
+```bash
+bailey confluence comment --id 123456 --body "Step 3 needs the new port." --dry-run
+# review, then run again without --dry-run
+```
+
+Page bodies use Confluence **storage format** (XHTML-like). Simple, safe subset:
 `<h1>` `<h2>` `<p>` `<ul><li>` `<ol><li>` `<table><tr><th>/<td>` `<code>`
 `<strong>` `<em>`. Escape `&`, `<`, `>` inside text content.
 

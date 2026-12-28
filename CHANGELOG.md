@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+**Scoped tokens and service accounts need new scopes for page comments:**
+`read:comment:confluence` and `write:comment:confluence`. Nothing else needs a change.
+
+- `confluence comments` reads the comments on a page or blog post: page comments and
+  inline ones, with their replies. `confluence comment` adds a comment to a page.
+- `jira comments`, `jira create-issue`, `jira transitions` and `jira transition` are
+  new. `transition` takes a status or a transition's name or id, changes nothing when
+  that is ambiguous, and reads the new status back.
+- `--limit` now returns that many results. `confluence search` and `jira search` used to
+  return one page of them, and nothing said that there were more. A list that stops at
+  the limit now says so in `warnings`. `confluence spaces` has `--limit` too. A limit
+  below 1 exits `2`.
+- `get-page --text` keeps what changes the meaning of a page. Struck-out text, table
+  columns, merged cells, dates, links, mentions, task states, list numbers and macro
+  titles used to be dropped or run together. Images and macros that text cannot show
+  are named in place and in `warnings`, and so is an archived page.
+- `get-page --text` replies have a new field, `status`. A reply without a page body is
+  now an error, not an empty page.
+- When Jira refuses a write, the error now names the field that is wrong.
+- Output into a command that stops reading early, such as `| head`, no longer ends with
+  a traceback and exit `1` after a write that succeeded. If the output cannot be
+  written, for example to a full disk, the error says that the command had finished.
+- An empty `--body` now exits `2`, and nothing is sent.
 - An argument that is not valid UTF-8 now exits `2`, and nothing is sent. A title,
   message or comment used to be saved with a broken character and exit `0`, and
   `confluence search` gave a traceback.

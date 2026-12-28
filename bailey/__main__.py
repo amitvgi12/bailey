@@ -10,8 +10,10 @@ Agent-first contract:
 from __future__ import annotations
 
 import argparse
+import errno
 import io
 import json
+import os
 import sys
 
 from . import __version__, doctor
@@ -25,7 +27,17 @@ def _emit(data) -> None:
         text = json.dumps(data, indent=2, ensure_ascii=False)
     except RecursionError:
         raise BridgeError("the reply is nested too deeply to print") from None
-    print(text)
+    try:
+        print(text, flush=True)
+    except OSError as err:
+        # Python writes what is left once more at exit, and would fail again.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        # A reader such as `head` may stop early. Windows reports it as EINVAL.
+        if isinstance(err, BrokenPipeError) or \
+                os.name == "nt" and err.errno == errno.EINVAL:
+            return
+        raise BridgeError("the command finished, but its output could not be "
+                          f"written: {err.strerror or err}") from None
 
 
 def _fail(err: BridgeError) -> None:
@@ -40,6 +52,21 @@ def _check_text(args: argparse.Namespace) -> None:
         if name != "file" and isinstance(value, str) and not is_text(value):
             raise UsageError(f"--{name.replace('_', '-')} is not valid UTF-8 text; "
                              "nothing was sent")
+        if name in ("body", "summary") and not value.strip():
+            raise UsageError(f"--{name} is empty; nothing was sent")
+
+
+def _limit(value: str) -> int:
+    number = int(value)     # argparse reports a ValueError
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return number
+
+
+def _add_limit(command: argparse.ArgumentParser) -> None:
+    command.add_argument("--limit", type=_limit, default=25,
+                         help="most results to return (default 25); `warnings` says "
+                              "when there are more")
 
 
 def _read_body(path: str) -> str:
@@ -84,9 +111,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     se = cc.add_parser("search", help="Search content with CQL")
     se.add_argument("--cql", required=True)
-    se.add_argument("--limit", type=int, default=25)
+    _add_limit(se)
 
-    cc.add_parser("spaces", help="List visible spaces")
+    _add_limit(cc.add_parser("spaces", help="List visible spaces"))
+
+    cl = cc.add_parser("comments", help="Read the comments on a page, with replies")
+    cl.add_argument("--id", required=True)
+    _add_limit(cl)
 
     cp = cc.add_parser("create-page", help="Create a page from a storage-format file")
     cp.add_argument("--space", required=True)
@@ -106,6 +137,11 @@ def build_parser() -> argparse.ArgumentParser:
     up.add_argument("--minor", action="store_true")
     up.add_argument("--dry-run", action="store_true")
 
+    cm = cc.add_parser("comment", help="Add a comment to a page")
+    cm.add_argument("--id", required=True)
+    cm.add_argument("--body", required=True, help="plain text")
+    cm.add_argument("--dry-run", action="store_true")
+
     # -------------------------------------------------------------- doctor
     services.add_parser("doctor", help="Check settings, login and read access "
                                        "(read-only)")
@@ -119,12 +155,32 @@ def build_parser() -> argparse.ArgumentParser:
 
     js = jc.add_parser("search", help="Search issues with JQL")
     js.add_argument("--jql", required=True)
-    js.add_argument("--limit", type=int, default=25)
+    _add_limit(js)
+
+    jl = jc.add_parser("comments", help="Read the comments on an issue")
+    jl.add_argument("--key", required=True)
+    _add_limit(jl)
+
+    jt = jc.add_parser("transitions", help="List the status changes an issue allows")
+    jt.add_argument("--key", required=True)
 
     jm = jc.add_parser("comment", help="Add a comment to an issue")
     jm.add_argument("--key", required=True)
     jm.add_argument("--body", required=True)
     jm.add_argument("--dry-run", action="store_true")
+
+    ji = jc.add_parser("create-issue", help="Create an issue")
+    ji.add_argument("--project", required=True, help="project key, e.g. OPS")
+    ji.add_argument("--type", required=True, help="issue type, e.g. Task")
+    ji.add_argument("--summary", required=True)
+    ji.add_argument("--description", help="Jira wiki markup")
+    ji.add_argument("--dry-run", action="store_true")
+
+    jv = jc.add_parser("transition", help="Change the status of an issue")
+    jv.add_argument("--key", required=True)
+    jv.add_argument("--to", required=True,
+                    help="a status, or a transition's name or id")
+    jv.add_argument("--dry-run", action="store_true")
 
     return p
 
@@ -151,7 +207,11 @@ def main(argv=None) -> None:
             elif args.command == "search":
                 _emit(client.search(args.cql, args.limit))
             elif args.command == "spaces":
-                _emit(client.spaces())
+                _emit(client.spaces(args.limit))
+            elif args.command == "comments":
+                _emit(client.comments(args.id, args.limit))
+            elif args.command == "comment":
+                _emit(client.add_comment(args.id, args.body, dry_run=args.dry_run))
             elif args.command == "create-page":
                 _emit(client.create_page(args.space, args.title,
                                          _read_body(args.file),
@@ -170,9 +230,18 @@ def main(argv=None) -> None:
                 _emit(client.get_issue(args.key))
             elif args.command == "search":
                 _emit(client.search(args.jql, args.limit))
+            elif args.command == "comments":
+                _emit(client.comments(args.key, args.limit))
             elif args.command == "comment":
                 _emit(client.add_comment(args.key, args.body,
                                          dry_run=args.dry_run))
+            elif args.command == "create-issue":
+                _emit(client.create_issue(args.project, args.type, args.summary,
+                                          args.description, dry_run=args.dry_run))
+            elif args.command == "transitions":
+                _emit(client.transitions(args.key))
+            elif args.command == "transition":
+                _emit(client.transition(args.key, args.to, dry_run=args.dry_run))
     except BridgeError as err:
         _fail(err)
 

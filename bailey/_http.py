@@ -67,7 +67,7 @@ class BridgeError(Exception):
 
 
 class UsageError(BridgeError):
-    """Bad input caught before any request is made (e.g. a malformed id)."""
+    """Bad input, caught before anything is written (e.g. a malformed id)."""
 
     exit_code = 2
 
@@ -386,12 +386,14 @@ def _extract_message(body: str) -> str:
             value = parsed.get(key)
             if isinstance(value, str) and value:
                 return value
-        msgs = parsed.get("errorMessages")
-        if isinstance(msgs, list) and msgs:
-            return "; ".join(str(m) for m in msgs)
-        errors = parsed.get("errors")   # Confluence v2; in Jira this is a dict
-        if isinstance(errors, list):
-            return "; ".join(e[key] for e in errors if isinstance(e, dict)
-                             for key in ("title", "detail")
-                             if isinstance(e.get(key), str) and e[key])
+        msgs, errors = parsed.get("errorMessages"), parsed.get("errors")
+        found = [str(m) for m in msgs] if isinstance(msgs, list) else []
+        if isinstance(errors, dict):    # Jira: field -> what is wrong with it
+            found += (f"{field}: {text}" for field, text in errors.items()
+                      if isinstance(text, str))
+        elif isinstance(errors, list):  # Confluence v2
+            found += (e[key] for e in errors if isinstance(e, dict)
+                      for key in ("title", "detail")
+                      if isinstance(e.get(key), str) and e[key])
+        return "; ".join(found)
     return ""

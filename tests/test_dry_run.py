@@ -15,7 +15,8 @@ from bailey.jira import Jira
 
 ENV = {f"BAILEY_{s}_{k}": v for s in ("CONFLUENCE", "JIRA")
        for k, v in (("URL", "https://wiki.example.com"), ("TOKEN", "t"))}
-LIVE = {"id": "1", "title": "T", "version": {"number": 7},
+LIVE = {"id": "1", "title": "T", "version": {"number": 7}, "results": [], "comments": [],
+        "transitions": [{"id": "31", "name": "Finish", "to": {"name": "Done"}}],
         "body": {"storage": {"value": "<p>old</p>"}}}
 
 CLOUD_ENV = {**ENV, "BAILEY_CONFLUENCE_URL": "https://acme.atlassian.net",
@@ -24,14 +25,20 @@ READS = {
     ("confluence", "get-page"): ["--id", "1"],
     ("confluence", "search"): ["--cql", "type = page"],
     ("confluence", "spaces"): [],
+    ("confluence", "comments"): ["--id", "1"],
     ("jira", "get-issue"): ["--key", "OPS-1"],
+    ("jira", "comments"): ["--key", "OPS-1"],
+    ("jira", "transitions"): ["--key", "OPS-1"],
     ("jira", "search"): ["--jql", "project = OPS"],
 }
 WRITES = {
     ("confluence", "create-page"): ["--space", "OPS", "--title", "T", "--file", "-",
                                     "--parent-id", "42"],
     ("confluence", "update-page"): ["--id", "1", "--file", "-"],
+    ("confluence", "comment"): ["--id", "1", "--body", "hi"],
     ("jira", "comment"): ["--key", "OPS-1", "--body", "hi"],
+    ("jira", "create-issue"): ["--project", "OPS", "--type", "Task", "--summary", "S"],
+    ("jira", "transition"): ["--key", "OPS-1", "--to", "Done"],
 }
 
 
@@ -105,6 +112,8 @@ class TestReadOnly(unittest.TestCase):
                 return self.SPACE
             if url.endswith(("/spaces", "/space", "/search", "/search/jql")):
                 return {"results": [self.SPACE], "issues": []}
+            if url.endswith("-comments"):
+                return {"results": []}
             return {**LIVE, "status": "current", "spaceId": "77"}
 
         out, err, code = io.StringIO(), io.StringIO(), 0

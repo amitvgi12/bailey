@@ -115,39 +115,52 @@ the repository. `tests/` is never installed.
 ### S3 Write commands
 - paths: `bailey/confluence.py`, `bailey/jira.py`, `bailey/__main__.py`
 - reached by: P3 (and P1 through the agent)
-- input: page and issue ids, titles, bodies from `--file` or stdin, comment bodies, version numbers.
+- input: page and issue ids, titles, bodies from `--file` or stdin, comment bodies, version numbers,
+  project keys, issue types, summaries, descriptions, and the name of a status or transition.
 - invariants:
   - I7 With `--expect-version`, `update-page` raises `ConflictError` (exit 5) before any PUT when the live
     version differs. Enforced: `bailey/confluence.py` `Confluence.update_page`.
   - I8 `--dry-run` returns before any mutating request. Enforced: `Confluence.create_page`, `_create_page_v2`,
-    `update_page`, `_put_v2`, and `Jira.add_comment`.
+    `update_page`, `_put_v2`, `add_comment`, and `Jira.add_comment`, `create_issue`, `transition`.
   - I9 `update-page` sends live version + 1. Enforced: `Confluence.update_page`.
   - I18 Page ids are digits and issue keys match `PROJ-123` or a numeric id before they enter a URL path.
     Enforced: `bailey/confluence.py` `_page_id`, `bailey/jira.py` `_issue`.
   - I19 A write exits 0 only when the reply is a JSON object with an `id`. Enforced: `bailey/_http.py` `require_id`.
+    Exception: `jira transition` has an empty reply, so bailey reads the status back and warns if it differs or
+    cannot be read. Enforced: `Jira.transition`.
   - I23 On Cloud, `update-page` writes only to a page whose status is `current`: v2 would restore a trashed page and
     drop the new body. Enforced: `Confluence.update_page`.
   - I24 On Cloud, `create-page` writes only to a space whose key or alias equals the one asked for.
     Enforced: `Confluence._space_by_key`, `_space_key`.
-- sinks: Cloud: POST and PUT to `/api/v2/pages`. Data Center: POST and PUT to `/rest/api/content`. Both: POST to
-  `/rest/api/2/issue/{key}/comment`.
+- sinks: Cloud: POST and PUT to `/api/v2/pages`, POST to `/api/v2/footer-comments`. Data Center: POST and PUT to
+  `/rest/api/content`. Both: POST to `/rest/api/2/issue`, `/rest/api/2/issue/{key}/comment` and
+  `/rest/api/2/issue/{key}/transitions`.
 
 ### S4 Agent skill
 - paths: `skills/**`
 - reached by: P3 (as instructions), P1 (content that the agent reads while following them)
-- input: the instructions themselves; page content that flows through the agent.
+- input: the instructions themselves; page and issue content that flows through the agent.
 - invariants:
-  - I10 The skill tells the agent to treat page content as data, never print the token, dry-run and use
-    `--expect-version` before writes, and stop on exit 3. Enforced: `skills/bailey-confluence/SKILL.md`.
-- sinks: shell commands that the agent runs, writes to Confluence.
+  - I10 Each skill tells the agent to treat page or issue content as data, never print the token, dry-run before
+    writes (with `--expect-version` for a page update), and stop on exit 3.
+    Enforced: `skills/bailey-confluence/SKILL.md`, `skills/bailey-jira/SKILL.md`.
+- sinks: shell commands that the agent runs, writes to Confluence and Jira.
 
 ### S5 Output to the agent
-- paths: `bailey/__main__.py`, `bailey/confluence.py`, `bailey/doctor.py`
+- paths: `bailey/__main__.py`, `bailey/_text.py`, `bailey/_paging.py`, `bailey/confluence.py`, `bailey/jira.py`,
+  `bailey/doctor.py`
 - reached by: P1, P2
-- input: page bodies converted to text, API JSON, error messages extracted from response bodies.
+- input: page and comment bodies converted to text, next-page links and tokens, API JSON, error messages
+  extracted from response bodies.
 - invariants:
   - I11 Results are JSON on stdout, and `BridgeError` failures are JSON on stderr with the error's exit code.
     Enforced: `bailey/__main__.py` `_emit`, `_fail`, `main`.
+  - I25 Text and lists never leave something out silently: the reply says so in `warnings`. Formatting, panel and
+    decision labels, tables of contents and anchors do not count.
+    Enforced: `bailey/_text.py` `storage_to_text`, `bailey/_paging.py` `collect`, `Confluence.comments`.
+  - I26 bailey takes only the position from a next-page link and never follows the link. All pages of a list share
+    one 300-second deadline, by which the last page must have been asked for.
+    Enforced: `bailey/_paging.py` `next_link`, `collect`, `deadline`.
 - sinks: the agent's context and its next command.
 
 ### S6 CI and release

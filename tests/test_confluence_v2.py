@@ -122,7 +122,7 @@ class TestReads(V2Case):
 
     def test_page_text_needs_only_one_request(self):
         self.assertEqual(self.client.page_text("1"), {
-            "id": "1", "title": "Runbook", "version": 7, "text": "old"})
+            "id": "1", "title": "Runbook", "status": "current", "version": 7, "text": "old"})
         self.assertEqual(len(self.cloud.calls), 1)
 
     def test_get_page_falls_back_to_a_blog_post(self):
@@ -322,12 +322,15 @@ class TestDataCenterStaysOnV1(unittest.TestCase):
 
         def server(method, url, **kw):
             urls.append(url)
-            return {"id": "1", "title": "T", "version": {"number": 1},
+            return {"id": "1", "title": "T", "version": {"number": 1}, "results": [],
                     "body": {"storage": {"value": "x"}}}
         with patch("bailey._http.request", server):
             c = Confluence("https://wiki.example.com", bearer="t")
             c.get_page("1")
             c.spaces()
+            c.search("type = page")
+            c.comments("1")
+            c.add_comment("1", "hi")
             c.create_page("OPS", "T", "x")
             result = c.update_page("1", storage_body="x", minor_edit=True)
         self.assertNotIn("warnings", result)
@@ -353,7 +356,7 @@ class TestV2ErrorMessage(unittest.TestCase):
             "Cannot find a page with id [9]")
 
     def test_other_shapes_of_errors_are_safe(self):
-        for body in ('{"errors": {"summary": "x"}}', '{"errors": [1, null]}',
+        for body in ('{"errors": {"summary": 1}}', '{"errors": [1, null]}',
                      '{"errors": []}', '{"errors": [{"title": 5}]}'):
             self.assertEqual(_extract_message(body), "")
 

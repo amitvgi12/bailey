@@ -72,7 +72,7 @@ class TestBodyFile(unittest.TestCase):
         self._assert_refused(path, "nope.xml")
 
     def test_directory(self):
-        self._assert_refused(self.dir, self.dir)
+        self._assert_refused(self.dir, os.path.basename(self.dir))
 
     @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 0)() == 0,
                      "needs a user that file permissions apply to")

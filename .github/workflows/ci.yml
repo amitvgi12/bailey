@@ -9,12 +9,16 @@ permissions:
 
 jobs:
   test:
-    # ubuntu-latest (26.04) has no Python 3.9 build; 24.04 has every version below.
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false   # one broken version must not hide the others
       matrix:
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        # ubuntu-latest (26.04) has no Python 3.9 build; 24.04 has every version below.
+        os: [ubuntu-24.04]
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+        include:    # paths, encodings and closed pipes work differently here
+          - os: windows-latest
+            python-version: "3.13"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,6 +29,7 @@ jobs:
       - name: Run unit tests
         run: python -m unittest discover tests -v
       - name: Smoke test CLI
+        shell: bash
         run: |
           python -m bailey --version
           # missing env must fail with exit code 3 (auth) and JSON on stderr

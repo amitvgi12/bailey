@@ -307,7 +307,7 @@ class TestWorkflowPinning(unittest.TestCase):
     def _workflows(self):
         import pathlib
         root = pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows"
-        return {p.name: p.read_text() for p in sorted(root.glob("*.yml"))}
+        return {p.name: p.read_text(encoding="utf-8") for p in sorted(root.glob("*.yml"))}
 
     def test_every_action_is_pinned_to_a_commit_sha(self):
         import re

@@ -26,11 +26,12 @@ from __future__ import annotations
 import html
 import os
 import re
-from html.parser import HTMLParser
 
 from . import _auth, _http
 from ._http import (ApiError, AuthError, BridgeError, ConflictError,
                     NotFoundError, UsageError)
+from ._paging import collect, deadline, next_link
+from ._text import storage_to_text
 
 # Ids go into URL paths: anything but ASCII digits could reach another endpoint.
 _PAGE_ID = re.compile(r"[0-9]+", re.ASCII)
@@ -88,66 +89,28 @@ def _v1_content(content: dict, kind: str, space: dict | None = None) -> dict:
 
 
 def _live_body(content: dict) -> str:
-    """The current storage body, for an update that does not change it."""
+    """The storage body. A reply without one must not pass for an empty page."""
     value = ((content.get("body") or {}).get("storage") or {}).get("value")
     if not isinstance(value, str):
-        raise ApiError(0, "Confluence did not return the page body, so an update "
-                          "without --file would blank the page")
+        raise ApiError(0, "Confluence did not return the body")
     return value
 
 
-_BLOCK_TAGS = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6",
-               "table", "ul", "ol", "blockquote", "pre"}
-_CODE_TAG = "ac:plain-text-body"    # the body of a code or noformat macro
-_CDATA = "<![CDATA["
+def _text_to_storage(text: str) -> str:
+    """Plain text as paragraphs. Markup in it is shown, never interpreted."""
+    paragraphs = re.split(r"\n\s*\n", "\n".join(text.strip().splitlines()))
+    return "".join("<p>" + html.escape(p, quote=False).replace("\n", "<br />") + "</p>"
+                   for p in paragraphs)
 
 
-def _escape_cdata(storage: str) -> str:
-    """Turn CDATA sections into escaped text, which HTMLParser does not drop."""
-    out, pos = [], 0
-    while (start := storage.find(_CDATA, pos)) >= 0:
-        end = storage.find("]]>", start)
-        if end < 0:
-            break
-        out += storage[pos:start], html.escape(storage[start + len(_CDATA):end],
-                                               quote=False)
-        pos = end + len("]]>")
-    return "".join(out) + storage[pos:]
-
-
-class _TextExtractor(HTMLParser):
-    """Minimal storage-format → plain text conversion. Stdlib only.
-
-    Prose is trimmed line by line. Code keeps its indentation and blank lines,
-    because YAML and Python change meaning without them.
-    """
-
-    def __init__(self):
-        super().__init__()
-        self.blocks: list[tuple[bool, list[str]]] = [(False, [])]   # (is code, parts)
-
-    def handle_data(self, data):
-        self.blocks[-1][1].append(data)
-
-    def handle_starttag(self, tag, attrs):
-        if tag == _CODE_TAG:
-            self.blocks.append((True, []))
-        elif tag in _BLOCK_TAGS:
-            self.handle_data("\n")
-
-    def handle_endtag(self, tag):
-        if tag == _CODE_TAG:
-            self.blocks.append((False, []))
-
-    def text(self) -> str:
-        out = []
-        for is_code, parts in self.blocks:
-            raw = "".join(parts)
-            if is_code:
-                out.append(raw.strip("\r\n"))
-            else:
-                out += (line.strip() for line in raw.splitlines())
-        return "\n".join(text for text in out if text)
+def _comment(comment: dict, kind: str, parent, author, when, about, resolution,
+             warnings: list[str]) -> dict:
+    """What an agent needs of one comment, the same on Cloud and Data Center."""
+    text, left_out = storage_to_text(_live_body(comment))
+    warnings += (f"comment {comment.get('id')}: {w}" for w in left_out)
+    optional = {"reply_to": parent, "about": about, "resolution": resolution}
+    return {"id": comment.get("id"), "kind": kind, "author": author, "when": when,
+            "text": text, **{k: v for k, v in optional.items() if v}}
 
 
 class Confluence:
@@ -215,40 +178,121 @@ class Confluence:
             raise ApiError(0, "unexpected reply: not a Confluence page")
         return reply
 
-    def _get_spaces(self, params: dict) -> tuple[dict, list[dict]]:
-        reply = self._req_v2("GET", "/spaces", params=params)
-        results = reply.get("results") if isinstance(reply, dict) else None
-        if not isinstance(results, list) or \
-                not all(isinstance(s, dict) for s in results):
-            raise ApiError(0, "unexpected reply: not a list of Confluence spaces")
-        return reply, [_v1_space(s) for s in results]
+    def _list(self, req, path: str, limit: int, params: dict | None = None,
+              end: float | None = None) -> dict:
+        """A Confluence list, from `req`: self._req or self._req_v2."""
+        return collect(lambda size, position: req(
+            "GET", path, params={**(params or {}), "limit": size, **position}),
+            limit, "results", next_link, end)
 
     def page_text(self, page_id: str) -> dict:
         page = self._content(page_id)
-        storage = (page.get("body", {}).get("storage", {}) or {}).get("value", "")
-        extractor = _TextExtractor()
-        extractor.feed(_escape_cdata(storage))
+        text, warnings = storage_to_text(_live_body(page))
+        status = page.get("status")
+        if status not in (None, "current"):
+            warnings.insert(0, f"this page is {status}, so it may be out of date")
         return {
             "id": page.get("id"),
             "title": page.get("title"),
+            "status": status,
             "version": page.get("version", {}).get("number"),
-            "text": extractor.text(),
+            "text": text,
+            **({"warnings": warnings} if warnings else {}),
         }
 
     def search(self, cql: str, limit: int = 25):
-        return self._req("GET", "/content/search",
-                         params={"cql": cql, "limit": limit})
+        return self._v1_list(self._list(self._req, "/content/search", limit,
+                                        {"cql": cql}), limit)
 
     def spaces(self, limit: int = 25):
         if not self.cloud:
-            return self._req("GET", "/space", params={"limit": limit})
-        reply, results = self._get_spaces({"limit": limit})
-        return {**reply, "results": results,
-                "start": 0, "limit": limit, "size": len(results)}
+            return self._v1_list(self._list(self._req, "/space", limit), limit)
+        reply = self._list(self._req_v2, "/spaces", limit)
+        reply["results"] = [_v1_space(s) for s in reply["results"]]
+        return self._v1_list(reply, limit)
+
+    @staticmethod
+    def _v1_list(reply: dict, limit: int) -> dict:
+        """The v1 fields, for the whole list and not for its last page."""
+        return {**reply, "start": 0, "limit": limit, "size": len(reply["results"])}
+
+    def comments(self, page_id: str, limit: int = 25) -> dict:
+        """Page and inline comments, each followed by its replies."""
+        page_id = _page_id(page_id)
+        found, warnings = (self._comments_v2 if self.cloud
+                           else self._comments_v1)(page_id, limit)
+        if len(found) > limit:
+            found = found[:limit]
+            warnings.insert(0, f"only the first {limit} are shown and there are more; "
+                               "raise --limit to see them")
+        return {"results": found, **({"warnings": warnings} if warnings else {})}
+
+    def _comments_v1(self, page_id: str, limit: int) -> tuple[list[dict], list[str]]:
+        reply = self._list(self._req, f"/content/{page_id}/child/comment", limit + 1, {
+            "depth": "all", "expand": "body.storage,history,ancestors,"
+                                      "extensions.inlineProperties,extensions.resolution"})
+        found: list[dict] = []
+        warnings = reply.get("warnings", []) if len(reply["results"]) <= limit else []
+        for c in reply["results"]:
+            more, history = c.get("extensions") or {}, c.get("history") or {}
+            ancestors = c.get("ancestors") or [{}]
+            found.append(_comment(
+                c, "footer" if more.get("location") in (None, "footer") else "inline",
+                ancestors[-1].get("id"),
+                (history.get("createdBy") or {}).get("displayName"),
+                history.get("createdDate"),
+                (more.get("inlineProperties") or {}).get("originalSelection"),
+                (more.get("resolution") or {}).get("status"), warnings))
+        return found, warnings
+
+    def _comments_v2(self, page_id: str, limit: int) -> tuple[list[dict], list[str]]:
+        # One request for each comment: v2 lists replies only by their parent.
+        found: list[dict] = []
+        warnings: list[str] = []
+        seen = set()
+        end = deadline()    # one for all of these requests
+
+        def fetch(path: str) -> list[dict]:
+            size = limit + 1 - len(found)
+            reply = self._list(self._req_v2, path, size, {"body-format": "storage"},
+                               end)
+            if len(reply["results"]) < size:
+                warnings.extend(reply.get("warnings", []))
+            return reply["results"][::-1]   # a stack: the first one on top
+
+        try:
+            waiting, on = fetch(f"/pages/{page_id}/footer-comments"), "pages"
+        except NotFoundError as not_a_page:
+            try:
+                waiting, on = fetch(f"/blogposts/{page_id}/footer-comments"), "blogposts"
+            except NotFoundError:
+                raise not_a_page from None
+        for kind in ("footer", "inline"):
+            if kind == "inline" and len(found) <= limit:
+                waiting = fetch(f"/{on}/{page_id}/inline-comments")
+            stack = [(c, None) for c in waiting]
+            while stack and len(found) <= limit:
+                c, parent = stack.pop()
+                cid = str(c.get("id"))
+                if not _PAGE_ID.fullmatch(cid):
+                    raise ApiError(0, "Confluence returned a comment id that is not "
+                                      "a number")
+                if cid in seen:
+                    continue
+                seen.add(cid)
+                version = c.get("version") or {}
+                found.append(_comment(
+                    c, kind, parent, version.get("authorId"), version.get("createdAt"),
+                    (c.get("properties") or {}).get("inlineOriginalSelection"),
+                    c.get("resolutionStatus"), warnings))
+                if len(found) <= limit:
+                    stack += ((r, cid) for r in fetch(f"/{kind}-comments/{cid}/children"))
+        return found, warnings
 
     def _space_by_key(self, key: str) -> dict:
         """The one space with this key. Never another one: a write follows."""
-        _, found = self._get_spaces({"keys": key})
+        reply = self._list(self._req_v2, "/spaces", 25, {"keys": key})
+        found = [_v1_space(s) for s in reply["results"]]
         for field in ("key", "currentActiveAlias"):
             for space in found:
                 if str(space.get(field)).casefold() == key.casefold():
@@ -358,3 +402,18 @@ class Confluence:
             self._req_v2("PUT", f"/pages/{page_id}", json_body=payload),
             "update-page")
         return {**_v1_content(page, "page"), **warnings}
+
+    def add_comment(self, page_id: str, text: str, dry_run: bool = False) -> dict:
+        """Add a comment to a page. `text` is plain text, not storage format."""
+        page_id = _page_id(page_id)
+        body = {"representation": "storage", "value": _text_to_storage(text)}
+        if self.cloud:
+            req, path = self._req_v2, "/footer-comments"
+            payload = {"pageId": page_id, "body": body}
+        else:
+            req, path = self._req, "/content"
+            payload = {"type": "comment", "container": {"id": page_id, "type": "page"},
+                       "body": {"storage": body}}
+        if dry_run:
+            return {"dry_run": True, "would_send": payload}
+        return _http.require_id(req("POST", path, json_body=payload), "comment")

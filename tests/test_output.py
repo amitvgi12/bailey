@@ -2,6 +2,9 @@
 import contextlib
 import io
 import json
+import os
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -45,6 +48,38 @@ class TestOutputEncoding(unittest.TestCase):
             _comment(reply, "utf-8")
         self.assertEqual(ctx.exception.code, 1)
         self.assertIn("too deeply", json.loads(err.getvalue())["error"])
+
+
+class TestOutputThatCannotBeWritten(unittest.TestCase):
+    """The command has already run by then, so this must not look like its failure."""
+
+    def _comment_into(self, stdout, size=300_000):
+        code = ("import sys\nfrom unittest.mock import patch\n"
+                "from bailey import __main__ as cli\n"
+                f"reply = {{'id': '9', 'body': 'x' * {size}}}\n"
+                "with patch('bailey._http.request', return_value=reply):\n"
+                "    cli.main(['jira', 'comment', '--key', 'A-1', '--body', 'x'])\n")
+        return subprocess.Popen([sys.executable, "-c", code], stdout=stdout,
+                                stderr=subprocess.PIPE, env={**os.environ, **ENV})
+
+    def test_reader_that_stops_early(self):
+        # For example: bailey jira comment ... | head
+        # A short reply waits in a buffer, which Python writes again at exit.
+        for size in (300_000, 10):
+            with self.subTest(size=size):
+                proc = self._comment_into(subprocess.PIPE, size)
+                proc.stdout.close()
+                self.assertEqual(proc.stderr.read(), b"")
+                proc.stderr.close()
+                self.assertEqual(proc.wait(), 0)
+
+    def test_output_that_fails(self):
+        # Like a full disk: here, a file that is open for reading only.
+        with open(__file__, "rb") as read_only:
+            proc = self._comment_into(read_only)
+            error = json.loads(proc.communicate()[1])
+        self.assertEqual((proc.returncode, error["exit_code"]), (1, 1))
+        self.assertIn("finished", error["error"])
 
 
 if __name__ == "__main__":
